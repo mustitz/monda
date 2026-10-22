@@ -7,10 +7,17 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - Lake project with two libraries: `Monda` (core + Monda instance) and `Examples`
 - Core AST (`Lang`, `Term`, `Stmt`, `Block`) compiles; `assign` holds
   destinations and arguments as `Vector`s
-- One concrete machine (`Machine`): `Register` (machine words and pointers),
-  `Memory` (blocks of bytes), `Instruction` (`load`, `store`, `alloc`,
-  `addCU8`), `Tick` indexed by the number of arguments and results.
-  Rules of `Tick` are not written yet
+- One concrete machine (`Machine`): `Register` (machine words and
+  pointers), `Instruction` (`load`, `store`, `alloc`, `addCU8`), `Tick`
+  (parameterised by byte order `Endian`) indexed by the number of
+  arguments and results. Rules written so far: `addCU8`, `allocOk`,
+  `allocNull`; `load` and `store` still need rules
+- `State`: `heap : BlockUid → Option HeapBlock`, a `HeapBlock` an array
+  of `Grain` (a byte or poison, never written); `qHeapAllocs` hands out
+  fresh uids, never reused. `State.WF` (every allocated uid is below the
+  counter) is proved preserved by `alloc` and `free`; `alloc` is proved
+  fresh, `free` is proved to leave its block unallocated. `Pointer.Valid`,
+  `State.peek`/`poke` read and write one grain at a valid pointer
 - Big-step semantics over a binding `Sem L` compiles
 - Monda instance: `MondaVar`, `MondaL`, `MondaVal`, `MondaHeap`;
   `MondaSem` has `lit` and `asm` as `sorry`
@@ -27,11 +34,15 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - [x] One concrete machine instead of a parameter; arity through the indices
       of `Tick`; `assign` with several destinations
 - [ ] Machine, verified on its own:
-  - [ ] `Tick` rules: `addCU8`, `store`, `load`, `alloc`
+  - [x] `Tick` rules: `addCU8`, `alloc` (`allocOk`/`allocNull`)
+  - [ ] `Tick` rules: `store`, `load`
   - [ ] more instructions as `natAdd` needs them (comparisons, `Add`,
         `RoundUp` with an overflow flag)
-  - [ ] lemmas: load after store, store does not touch other blocks,
-        `alloc` gives a fresh block or null, determinism except `alloc`
+  - [ ] lemmas once `load`/`store` have rules: load after store, store
+        does not touch other blocks, determinism except `alloc`
+        (block-level counterparts already proved on `State`:
+        `updateBlock_same`/`updateBlock_other`, `alloc_fresh`,
+        `free_not_allocated`)
 - [ ] `MondaSem`: a literal needs a width (a pair of width and value in the
       Monda instance), `asm` maps names to instructions
 - [ ] Calls of user functions: table `P` of bodies, a second rule for
@@ -47,7 +58,6 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 
 - Safety: a stuck run has no derivation, so `natAdd_spec` holds for it
   vacuously. Progress has to be part of WP
-- `alloc` needs a free block: finite support of `Memory` or a counter
 - `Add(bu, 1)` and `Add(OffsetOfData, newSz)` in `natAdd` can overflow;
   overflow of representation is a heap error, but `used` is still `UInt32`
 - The tail `data[used..newSz)` is not zeroed; the code relies on `alloc`
@@ -76,4 +86,4 @@ Design rationale is in [DESIGN.md](DESIGN.md).
   - `loop []` has no derivation
   - `block body = loop (body ++ [brk 0])`, needs lifting `brk`/`cont` by one
 - Block attributes (region heap/static/stack, access rights, owner thread):
-  `Memory := BlockUid → Option Block`; for now every pointer is heap
+  `State.heap : BlockUid → Option Block`; for now every pointer is heap

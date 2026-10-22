@@ -110,7 +110,7 @@ core, machine ← semantics ← Monda instance ← examples.
   what belongs to the language: literals (`lit`) and which function names
   are machine instructions (`asm`)
 - State is split: `Locals L` belong to the core
-  (`L.Var → Option Register`), `Memory` is changed only by instructions
+  (`L.Var → Option Register`), `State` is changed only by instructions
 - Atoms have no effects and do not read memory; global variables are
   accessed through instructions, as in Clight
 - `xs := f(args)` with `S.asm f = some instr`: `args` evaluate to `k`
@@ -123,7 +123,8 @@ One concrete virtual machine shared by all languages, an analogue of the
 JVM or LLVM: a verified assembler. It knows nothing about the AST. A
 language may use only part of it; a GC may be added later.
 
-- `Register`, `Memory`, `Instruction`, `Tick`, `Register.truthy`
+- `Register`, `State`, `HeapBlock`, `Grain`, `Instruction`, `Tick`,
+  `Register.truthy`
 - Control flow is not the machine's: `ite`, `loop` and calls live in the
   core AST. The machine only says whether a register leads into `then`
   (`truthy`), like a branch instruction
@@ -135,11 +136,16 @@ language may use only part of it; a GC may be added later.
   `i8`…`i64` and `ptr`. A `Pointer` is `null` or a block; `null` is separate
 - Language values are not machine values: a `Nat`, `String`, structure or
   closure is lowered by the frontend and related to the model by refinement
-- Memory: numbered blocks of raw bytes, as in CompCert,
-  `BlockUid → Option ByteArray`. The machine does not know what a block
+- Memory: numbered blocks, as in CompCert: `State.heap : BlockUid →
+  Option HeapBlock`. A `HeapBlock` is an array of `Grain`, a byte or
+  poison (never written). A counter `qHeapAllocs` hands out fresh uids;
+  `State.WF` says no allocated block's uid is at or past the counter,
+  preserved by `alloc` and `free`. The machine does not know what a block
   holds, only that it is allocated and how big it is. A pointer names a
-  block: no pointer arithmetic, only equality. Fields are offsets, passed
-  as separate arguments
+  block and an offset inside it (`Pointer.heap : BlockUid → Nat → Pointer`),
+  `null` is a separate case; `Pointer.Valid` requires the block to be
+  allocated and the offset in range, and `peek`/`poke` read and write one
+  grain at a valid pointer
 - The heap as a language sees it (`MondaHeap`) is a different thing: a
   value may consist of several allocations. It is related to machine memory
   by abstraction (`IsT`, see Operations)

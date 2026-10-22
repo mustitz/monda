@@ -8,6 +8,20 @@ it. Memory model, allocator and later GC live here.
 
 namespace Monda
 
+/-- Width of an address in bits: offsets and sizes are `usize`. Irreducible,
+so a proof cannot depend on the concrete value without saying so. -/
+
+@[irreducible] def ADDR_BITS : Nat := 64
+
+
+/-- A zero-width address is meaningless; this breaks the build if
+`ADDR_BITS` is absurdly small. -/
+
+theorem ADDR_BITS_ge8 : 8 ≤ ADDR_BITS := by
+  unfold ADDR_BITS
+  decide
+
+
 /-- Identity of an allocated block. Only equality is meaningful. -/
 
 structure BlockUid where
@@ -15,11 +29,11 @@ structure BlockUid where
   deriving DecidableEq
 
 
-/-- A machine pointer: null or the name of a block. -/
+/-- A machine pointer: null or an address inside a block. -/
 
 inductive Pointer
-  | null  : Pointer
-  | block : BlockUid → Pointer
+  | null : Pointer
+  | heap : BlockUid → Nat → Pointer
 
 
 /-- A register value: a machine word. `u1` is a flag (carry, comparison
@@ -36,6 +50,7 @@ inductive Register
   | i16 : UInt16 → Register
   | i32 : UInt32 → Register
   | i64 : UInt64 → Register
+  | sz  : BitVec ADDR_BITS → Register
   | ptr : Pointer → Register
 
 
@@ -46,17 +61,193 @@ def Register.truthy : Register → Bool
   | _     => false
 
 
-/-- Memory from the point of view of the machine: allocated blocks of raw
-bytes. The machine does not know what a block holds, only that it is
-allocated and how big it is. `none` means the block is not allocated. -/
+/-- A byte of memory: a concrete value or poison (never written). -/
 
-abbrev Memory := BlockUid → Option ByteArray
+inductive Grain
+  | poison
+  | val (v : UInt8)
+  deriving DecidableEq
+
+
+/-- One allocated block of memory: an array of grains. An unwritten
+grain is poison. -/
+
+structure HeapBlock where
+  grains : Array Grain
+
+
+/-- State of the machine: `heap` maps a block uid to its block, `none`
+meaning the uid is not allocated or was freed. `qHeapAllocs` hands out
+fresh uids; once given out, a uid is never reused. -/
+
+structure State where
+  heap        : BlockUid → Option HeapBlock
+  qHeapAllocs : Nat
+
+
+def State.empty : State := {
+  heap        := fun _ => none
+  qHeapAllocs := 0
+}
+
+
+/-- `st` with block `b` set to `v`; `none` removes the block. -/
+
+def State.updateBlock (st : State) (b : BlockUid) (v : Option HeapBlock) : State :=
+  { st with heap := fun c => if c = b then v else st.heap c }
+
+
+/-- `updateBlock` sets the block it is given: reading that same block back
+yields exactly what was written. -/
+
+@[simp] theorem State.updateBlock_same (st : State) (b : BlockUid) (v : Option HeapBlock) :
+    (st.updateBlock b v).heap b = v := by
+  simp [State.updateBlock]
+
+
+/-- `updateBlock` touches only the block it is given: every other block is
+unaffected. -/
+
+@[simp] theorem State.updateBlock_other (st : State) (b c : BlockUid) (v : Option HeapBlock) :
+    c ≠ b → (st.updateBlock b v).heap c = st.heap c := by
+  intro h
+  simp [State.updateBlock, h]
+
+
+def State.alloc (st : State) (n : Nat) : State × BlockUid :=
+  let b : BlockUid := ⟨st.qHeapAllocs⟩
+  let newState : State :=
+    { st.updateBlock b (some ⟨Array.replicate n .poison⟩) with qHeapAllocs := st.qHeapAllocs + 1 }
+  (newState, b)
+
+/-- Block `b` is allocated. -/
+
+def State.Allocated (st : State) (b : BlockUid) : Prop :=
+  (st.heap b).isSome = true
+
+
+instance (st : State) (b : BlockUid) : Decidable (st.Allocated b) := by
+  unfold State.Allocated; infer_instance
+
+
+def State.free (st : State) (b : BlockUid) (_ : st.Allocated b) : State :=
+  st.updateBlock b none
+
+
+/-- An allocated block's uid is always below `qHeapAllocs`: the counter is
+a valid source of fresh block ids. -/
+
+def State.WF (st : State) : Prop :=
+  ∀ b : BlockUid, st.qHeapAllocs ≤ b.uid → st.heap b = none
+
+
+/-- The empty state has no allocated blocks, so it is trivially
+well-formed. -/
+
+theorem State.empty_WF : State.empty.WF := by
+  intro b _
+  rfl
+
+
+/-- `alloc` only touches the fresh block and bumps the counter past it,
+so well-formedness is preserved. -/
+
+theorem State.alloc_WF (st : State) (n : Nat) : st.WF → (st.alloc n).1.WF := by
+  intro hwf c hc
+  simp only [State.alloc] at hc ⊢
+  by_cases h : c = (⟨st.qHeapAllocs⟩ : BlockUid)
+  · exfalso
+    have : c.uid = st.qHeapAllocs := by rw [h]
+    omega
+  · rw [State.updateBlock_other _ _ _ _ h]
+    exact hwf c (by omega)
+
+
+/-- `free` only clears a block, never allocates one, so well-formedness
+is preserved. -/
+
+theorem State.free_WF (st : State) (b : BlockUid) (hb : st.Allocated b) :
+    st.WF → (st.free b hb).WF := by
+  intro hwf c hc
+  simp only [State.free] at hc ⊢
+  by_cases h : c = b
+  · rw [h, State.updateBlock_same]
+  · rw [State.updateBlock_other _ _ _ _ h]
+    exact hwf c hc
+
+
+/-- After `free` the block is dead: a second `free` has no precondition
+to discharge. -/
+
+theorem State.free_not_allocated (st : State) (b : BlockUid) (hb : st.Allocated b) :
+    ¬ (st.free b hb).Allocated b := by
+  simp [State.Allocated, State.free]
+
+
+/-- `alloc` never hands out the uid of a live block: the fresh id it
+returns is unallocated right before the allocation happens. -/
+
+theorem State.alloc_fresh (st : State) (n : Nat) : st.WF → st.heap (st.alloc n).2 = none := by
+  intro hwf
+  have h2 : (st.alloc n).2 = (⟨st.qHeapAllocs⟩ : BlockUid) := by simp [State.alloc]
+  rw [h2]
+  exact hwf _ (Nat.le_refl _)
+
+
+/-- Valid pointer: `null` never is, `heap b i` is valid when block `b` is
+allocated and `i` is inside it. -/
+
+def Pointer.Valid (p : Pointer) (st : State) : Prop :=
+  match p with
+  | .null    => False
+  | .heap b i =>
+    match st.heap b with
+    | none     => False
+    | some blk => i < blk.grains.size
+
+
+instance (p : Pointer) (st : State) : Decidable (p.Valid st) := by
+  unfold Pointer.Valid
+  split <;> first | infer_instance | (split <;> infer_instance)
+
+
+/-- Byte at pointer `p`. -/
+
+def State.peek (st : State) (p : Pointer) (h : p.Valid st) : Grain :=
+  match p, h with
+  | .null, h     => absurd h (by simp [Pointer.Valid])
+  | .heap b i, h =>
+    match hb : st.heap b with
+    | none     => absurd h (by simp [Pointer.Valid, hb])
+    | some blk => blk.grains[i]'(by simpa [Pointer.Valid, hb] using h)
+
+
+/-- Write the byte at pointer `p`. -/
+
+def State.poke (st : State) (p : Pointer) (v : Grain) (h : p.Valid st) : State :=
+  match p, h with
+  | .null, h     => absurd h (by simp [Pointer.Valid])
+  | .heap b i, h =>
+    match hb : st.heap b with
+    | none     => absurd h (by simp [Pointer.Valid, hb])
+    | some blk =>
+      have h' : i < blk.grains.size := by simpa [Pointer.Valid, hb] using h
+      let newBlk : HeapBlock := ⟨blk.grains.set i v h'⟩
+      st.updateBlock b (some newBlk)
 
 
 /-- Width of a memory access. -/
 
 inductive Width
   | b8 | b16 | b32 | b64
+
+
+/-- Byte order of multi-byte memory access. A parameter of the machine,
+not part of the state: it never changes during a run. -/
+
+inductive Endian
+  | little | big
+  deriving DecidableEq
 
 
 /-- Instructions of the machine. -/
@@ -69,11 +260,31 @@ inductive Instruction
 
 
 /-- One step of the machine: an instruction takes `k` register values and
-memory and gives `m` result registers and new memory. A relation, not a
+state and gives `m` result registers and new state. A relation, not a
 function: `alloc` may return a pointer or null, both are valid runs. One
-rule per instruction fixes its `k` and `m`, written next. -/
+rule per instruction fixes its `k` and `m`, written next. `e` is the
+machine's byte order; it does not change during a run. -/
 
-inductive Tick : {k m : Nat} →
-    Instruction → Vector Register k → Memory → Vector Register m → Memory → Prop
+inductive Tick (e : Endian) : {k m : Nat} →
+  Instruction → Vector Register k → State → Vector Register m → State → Prop
+
+  -- addCU8 (a, b, carry) : (sum, carry'), state is not affected
+  | addCU8 {st : State} {a b : UInt8} {c : Bool} :
+    Tick e .addCU8
+      #v[.u8 a, .u8 b, .u1 c] st
+      #v[.u8 $ .ofNat $ a.toNat + b.toNat + c.toNat,
+         .u1 $ decide $ 256 ≤ a.toNat + b.toNat + c.toNat] st
+
+  -- alloc (size) : pointer, a fresh block filled with poison; zeroing it
+  -- out is a separate memset
+  | allocOk {st : State} {n : BitVec ADDR_BITS} :
+    Tick e .alloc
+      #v[.sz n] st
+      #v[.ptr (.heap (st.alloc n.toNat).2 0)] (st.alloc n.toNat).1
+
+  -- alloc (size) : null, out of memory, size=0 never fails
+  | allocNull {st : State} {n : BitVec ADDR_BITS} :
+    n ≠ 0 →
+    Tick e .alloc #v[.sz n] st #v[.ptr .null] st
 
 end Monda
