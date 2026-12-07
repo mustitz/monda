@@ -531,4 +531,100 @@ inductive Tick (e : Endian) : {k m : Nat} →
       #v[.ptr p, ⟨w, s, regGrains⟩] st
       #v[] (setBlockAt st p (storeVal e p w regGrains block))
 
+theorem vecToNat_consGrains
+  {n : Nat} (b : UInt8) (xs : Vector Grain n)
+: Grain.vecToNat (consGrains (.val b) xs) = (Grain.vecToNat xs).map (fun r => b.toNat + 256 * r) := by
+  have hh : (consGrains (.val b) xs).head = .val b := by simp [consGrains, Vector.head]
+  have ht : (consGrains (.val b) xs).tail = xs := by
+    ext i hi
+    simp [consGrains]
+    rfl
+  rw [Grain.vecToNat, hh, ht]
+  rfl
+
+theorem unsignedGo_sum
+  {n : Nat} {g₁ g₂ : Vector Grain n} {c : Fin 2} {a b s : Nat}
+  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
+  (hs : Grain.vecToNat (addGrains.unsignedGo g₁ g₂ c).1 = some s)
+: a + b + c.val = s + 256 ^ n * (addGrains.unsignedGo g₁ g₂ c).2.1.val := by
+  induction n generalizing c a b s with
+  | zero =>
+      simp [Grain.vecToNat, addGrains.unsignedGo] at h₁ h₂ hs ⊢
+      omega
+  | succ n ih =>
+      cases hx : g₁.head <;> simp [Grain.vecToNat, hx] at h₁
+      rename_i x
+      obtain ⟨a₁, ha₁, rfl⟩ := h₁
+      cases hy : g₂.head <;> simp [Grain.vecToNat, hy] at h₂
+      rename_i y
+      obtain ⟨b₁, hb₁, rfl⟩ := h₂
+      by_cases hc : 256 ≤ x.toNat + y.toNat + c.val
+      all_goals
+        simp [addGrains.unsignedGo, hx, hy, hc] at hs ⊢
+        simp [vecToNat_consGrains] at hs
+        obtain ⟨s₁, hs₁, rfl⟩ := hs
+        have := ih ha₁ hb₁ hs₁
+        have hih := ih ha₁ hb₁ hs₁
+        have := x.toNat_lt
+        have := y.toNat_lt
+        generalize (addGrains.unsignedGo _ _ _).2.fst = k at hih ⊢
+        rw [Nat.pow_succ, Nat.mul_right_comm]
+        omega
+
+theorem addGrains_unsigned
+  {w : Width} {g₁ g₂ : Vector Grain w.size} {a b s o : Nat}
+  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
+  (hs : Grain.vecToNat (addGrains .unsigned g₁ g₂).1 = some s)
+  (ho : Grain.vecToNat (addGrains .unsigned g₁ g₂).2 = some o)
+: a + b = s + 256 ^ w.size * o := by
+  simp only [addGrains] at hs ho
+  split at ho
+  . cases w <;> cases ho
+  . have hsum := unsignedGo_sum h₁ h₂ hs
+    generalize (addGrains.unsignedGo g₁ g₂ 0).2.fst = c at hsum ho
+    cases w <;> simp [Width.size, Grain.vecToNat, Vector.head, Vector.tail] at ho
+    all_goals
+      have := c.isLt
+      subst ho
+      simp [Width.size] at hsum ⊢
+      omega
+
+theorem unsignedGo_some
+  {n : Nat} {g₁ g₂ : Vector Grain n} {c : Fin 2} {a b : Nat}
+  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
+: (∃ s, Grain.vecToNat (addGrains.unsignedGo g₁ g₂ c).1 = some s) ∧
+  (addGrains.unsignedGo g₁ g₂ c).2.2 = false := by
+  induction n generalizing c a b with
+  | zero => simp [addGrains.unsignedGo, Grain.vecToNat]
+  | succ n ih =>
+    cases hx : g₁.head <;> simp [Grain.vecToNat, hx] at h₁
+    rename_i x
+    obtain ⟨a₁, ha₁, rfl⟩ := h₁
+    cases hy : g₂.head <;> simp [Grain.vecToNat, hy] at h₂
+    rename_i y
+    obtain ⟨b₁, hb₁, rfl⟩ := h₂
+    by_cases hc : 256 ≤ x.toNat + y.toNat + c.val
+    . simp [addGrains.unsignedGo, hx, hy, hc, vecToNat_consGrains]
+      obtain ⟨⟨s₁, hs₁⟩, hp⟩ := ih (c := 1) ha₁ hb₁
+      exact ⟨⟨_, s₁, hs₁, rfl⟩, hp⟩
+    . simp [addGrains.unsignedGo, hx, hy, hc, vecToNat_consGrains]
+      obtain ⟨⟨s₁, hs₁⟩, hp⟩ := ih (c := 0) ha₁ hb₁
+      exact ⟨⟨_, s₁, hs₁, rfl⟩, hp⟩
+
+theorem addGrains_unsigned_some
+  {w : Width} {g₁ g₂ : Vector Grain w.size} {a b : Nat}
+  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
+: ∃ s o,
+    Grain.vecToNat (addGrains .unsigned g₁ g₂).1 = some s ∧
+    Grain.vecToNat (addGrains .unsigned g₁ g₂).2 = some o
+:= by
+  obtain ⟨⟨s, hs⟩, hp⟩ := unsignedGo_some (c := 0) h₁ h₂
+  refine ⟨s, (addGrains.unsignedGo g₁ g₂ 0).2.1.val, ?_, ?_⟩
+  . simp only [addGrains]
+    exact hs
+  . simp only [addGrains, hp]
+    generalize (addGrains.unsignedGo g₁ g₂ 0).2.fst = c
+    cases w <;> simp [Width.size, Grain.vecToNat, Vector.head, Vector.tail]
+    all_goals omega
+
 end Monda
