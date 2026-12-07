@@ -59,25 +59,42 @@ inductive Grain
   deriving DecidableEq
 
 
+/-- Width of a memory access. -/
+
+inductive Width
+  | b1 | b2 | b4 | b8
+  deriving DecidableEq
+
+
+/-- Number of grains (bytes) a width spans. -/
+
+def Width.size : Width → Nat
+  | .b1 => 1
+  | .b2 => 2
+  | .b4 => 4
+  | .b8 => 8
+
+
+/-- Sign carried by a `num` register, independent of its bytes. `store`
+ignores it. -/
+
+inductive Sign
+  | unsigned | signed
+  deriving DecidableEq
+
+
 /-- A register value: a machine word. `u1` is a flag (carry, comparison
-result). The other numeric registers hold their bytes as `Grain`, least
+result). `num` holds a numeric register's bytes as `Grain`, least
 significant first, regardless of `Endian` — `Endian` only governs the order
 `load`/`store` use between memory and a register. Each byte may
-independently be poison. `u` and `i` of the same width carry the same
-bytes and differ only in how a register is interpreted, not in
-representation. Language values are not machine values: the frontend
+independently be poison. Unsigned and signed registers of the same width
+carry the same bytes and differ only in how a register is interpreted, not
+in representation. Language values are not machine values: the frontend
 lowers them to words and pointers. -/
 
 inductive Register
-  | u1  : Bool           → Register
-  | u8  : Grain          → Register
-  | u16 : Vector Grain 2 → Register
-  | u32 : Vector Grain 4 → Register
-  | u64 : Vector Grain 8 → Register
-  | i8  : Grain          → Register
-  | i16 : Vector Grain 2 → Register
-  | i32 : Vector Grain 4 → Register
-  | i64 : Vector Grain 8 → Register
+  | u1  : Bool → Register
+  | num : (w : Width) → Sign → Vector Grain w.size → Register
   | sz  : BitVec ADDR_BITS → Register
   | ptr : Pointer → Register
 
@@ -275,22 +292,6 @@ def State.blockAt (st : State) (p : Pointer) (block : HeapBlock) : Prop :=
   | .heap b => st.heap b = some block
 
 
-/-- Width of a memory access. -/
-
-inductive Width
-  | b1 | b2 | b4 | b8
-  deriving DecidableEq
-
-
-/-- Number of grains (bytes) a width spans. -/
-
-def Width.size : Width → Nat
-  | .b1 => 1
-  | .b2 => 2
-  | .b4 => 4
-  | .b8 => 8
-
-
 /-- `p`'s offset does not run past the end of `block`. Meant to be read
 at `p + w.size`: the pointer one past the accessed range. -/
 
@@ -316,14 +317,6 @@ inductive Endian
   deriving DecidableEq
 
 
-/-- Sign of a `load`: whether the result is the `u` or the `i` register
-variant of its width. -/
-
-inductive Sign
-  | unsigned | signed
-  deriving DecidableEq
-
-
 /-- The register of width `w` and sign `s` built from the `w.size`
 grains at `p` in `block`. Grains past the end default to `poison`,
 unreachable once `inbound`/`aligned` hold. `little` reads memory in
@@ -336,22 +329,44 @@ def loadVal (e : Endian) (p : Pointer) (w : Width) (s : Sign) (block : HeapBlock
     match e with
     | .little => memBytes
     | .big    => memBytes.reverse
-  match w, s, regBytes with
-  | .b1, .unsigned, v => .u8  (v[0]'(by decide))
-  | .b1, .signed,   v => .i8  (v[0]'(by decide))
-  | .b2, .unsigned, v => .u16 v
-  | .b2, .signed,   v => .i16 v
-  | .b4, .unsigned, v => .u32 v
-  | .b4, .signed,   v => .i32 v
-  | .b8, .unsigned, v => .u64 v
-  | .b8, .signed,   v => .i64 v
+  .num w s regBytes
+
+
+/-- `block` with its `w.size` grains at `p.offset` replaced by `bytes`,
+mirroring `loadVal`: `little` writes `bytes` in memory order, `big`
+reverses it first. -/
+
+def storeVal
+  (e : Endian) (p : Pointer) (w : Width)
+  (bytes : Vector Grain w.size) (block : HeapBlock)
+: HeapBlock :=
+  let memBytes : Vector Grain w.size :=
+    match e with
+    | .little => bytes
+    | .big    => bytes.reverse
+  let grains' : Array Grain :=
+    Array.ofFn (fun i : Fin block.grains.size =>
+      if h : p.offset ≤ i.val ∧ i.val < p.offset + w.size then
+        memBytes[i.val - p.offset]'(by omega)
+      else
+        block.grains[i])
+  ⟨grains'⟩
+
+
+/-- `st` with the block at `p`'s provenance replaced by `block`; a no-op
+if `p` is `null`, unreachable whenever `st.blockAt p _` holds. -/
+
+def setBlockAt (st : State) (p : Pointer) (block : HeapBlock) : State :=
+  match p.provenance with
+  | .null   => st
+  | .heap b => st.updateBlock b (some block)
 
 
 /-- Instructions of the machine. -/
 
 inductive Instruction
   | load   : Width → Sign → Instruction  -- load w s (ptr) : value
-  | store  : Width → Instruction   -- store w (ptr, value)
+  | store  : Instruction           -- store (ptr, value)
   | alloc  : Instruction           -- alloc (size) : pointer
   | addCU8 : Instruction           -- addCU8 (a, b, carry) : (sum, carry)
 
@@ -368,8 +383,8 @@ inductive Tick (e : Endian) : {k m : Nat} →
   -- addCU8 (a, b, carry) : (sum, carry'), state is not affected
   | addCU8 {st : State} {a b : UInt8} {c : Bool} :
     Tick e .addCU8
-      #v[.u8 (.val a), .u8 (.val b), .u1 c] st
-      #v[.u8 (.val $ .ofNat $ a.toNat + b.toNat + c.toNat),
+      #v[.num .b1 .unsigned #v[.val a], .num .b1 .unsigned #v[.val b], .u1 c] st
+      #v[.num .b1 .unsigned #v[.val $ .ofNat $ a.toNat + b.toNat + c.toNat],
          .u1 $ decide $ 256 ≤ a.toNat + b.toNat + c.toNat] st
 
   -- alloc (size) : pointer, a fresh block filled with poison; zeroing it
@@ -393,5 +408,16 @@ inductive Tick (e : Endian) : {k m : Nat} →
     Tick e (.load w s)
       #v[.ptr p] st
       #v[loadVal e p w s block] st
+
+  -- store (ptr, value) : (), w.size grains at ptr replaced, poison
+  -- written as is
+  | store {st : State} {p : Pointer} {w : Width} {s : Sign}
+      {bytes : Vector Grain w.size} {block : HeapBlock} :
+    st.blockAt p block →
+    inbound (p + w.size) block →
+    aligned p w →
+    Tick e .store
+      #v[.ptr p, .num w s bytes] st
+      #v[] (setBlockAt st p (storeVal e p w bytes block))
 
 end Monda

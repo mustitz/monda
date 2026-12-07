@@ -132,10 +132,13 @@ language may use only part of it; a GC may be added later.
   null, both are valid runs. It is indexed by the number of arguments `k`
   and results `m`; each rule fixes its own, so arity is stored nowhere else
 - Wrapping and checked arithmetic are different instructions
-- Registers are machine words: `u1` (a flag: carry, comparison), `u8`…`u64`,
-  `i8`…`i64` and `ptr`. Multi-byte registers hold `Grain`s, least
-  significant byte first, independent of `Endian`; `u` and `i` of the
-  same width are the same bytes, interpreted differently
+- Registers are machine words: `u1` (a flag: carry, comparison), `num`
+  (a `Width`, a `Sign` and a `Vector Grain w.size`), `sz` and `ptr`.
+  `num`'s bytes are least significant first, independent of `Endian`;
+  unsigned and signed of the same width are the same bytes, interpreted
+  differently. One constructor instead of `u8`…`u64`, `i8`…`i64`: `load`
+  and `store` take width and bytes straight from the register, with no
+  eight-way case split
 - Poison is per byte (`Grain`), not per register: making a whole register
   poison would force copying a partially-written word (e.g. a struct
   field written byte by byte, later read back as a word) to be
@@ -164,6 +167,10 @@ language may use only part of it; a GC may be added later.
   holds, only that it is allocated and how big it is. `Pointer.Valid`
   requires the block named by a `.heap` provenance to be allocated and the
   offset in range; `peek`/`poke` read and write one grain at a valid pointer
+- Storing a pointer in memory is deferred. The planned approach is
+  CompCert-style: a third `Grain` variant holding fragment `i` of a
+  pointer, so `peek`/`poke` round-trip it byte by byte without encoding
+  it as bits
 - `load` takes its `Width` (in grains, `b1`…`b8`, the same unit as a
   layout) and `Sign` as part of the instruction; `Endian` is a parameter
   of `Tick`, shared by the whole run, and only reverses bytes for `.big`.
@@ -171,6 +178,14 @@ language may use only part of it; a GC may be added later.
   accessed range stays within it (`inbound`), and the access is aligned
   to `Width.size` — strict, because an unaligned access is undefined
   behaviour in C
+- `store` is `load`'s mirror: its width comes from the register
+  (`num`'s `Width`), not a separate parameter, and it ignores `Sign`.
+  Side conditions are the same (`blockAt`, `inbound`, `aligned`). Poison
+  is written as is — copying a partially-filled structure is correct,
+  only *using* a poison byte gets stuck. There is no separate
+  instruction for constants. `storeVal` is defined pointwise, like
+  `loadVal`, so lemmas about the byte at a given index hold without
+  induction
 - The heap as a language sees it (`MondaHeap`) is a different thing: a
   value may consist of several allocations. It is related to machine memory
   by abstraction (`IsT`, see Operations)

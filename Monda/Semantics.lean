@@ -57,8 +57,10 @@ def Locals.set (l : Locals L) (x : L.Var) (v : Register) : Locals L :=
 
 /-- `l.setMany xs vs` assigns `vs[i]` to `xs[i]` for every `i`;
 if a variable repeats, the last assignment wins. -/
-def Locals.setMany {k : Nat} (l : Locals L)
-    (xs : Vector L.Var k) (vs : Vector Register k) : Locals L :=
+def Locals.setMany
+  {k : Nat} (l : Locals L)
+  (xs : Vector L.Var k) (vs : Vector Register k)
+: Locals L :=
   (xs.zip vs).foldl (fun l p => l.set p.1 p.2) l
 
 

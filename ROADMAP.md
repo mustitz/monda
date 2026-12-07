@@ -8,11 +8,12 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - Core AST (`Lang`, `Term`, `Stmt`, `Block`) compiles; `assign` holds
   destinations and arguments as `Vector`s
 - One concrete machine (`Machine`): `Register` (machine words and
-  pointers), `Pointer` (a `Provenance` — `null` or `heap b` — plus an
-  offset), `Instruction` (`load`, `store`, `alloc`, `addCU8`), `Tick`
-  (parameterised by byte order `Endian`) indexed by the number of
-  arguments and results. Rules written so far: `addCU8`, `allocOk`,
-  `allocNull`, `load`; `store` still needs a rule
+  pointers; numeric registers are one `num` constructor holding a
+  `Width`, a `Sign` and its bytes), `Pointer` (a `Provenance` — `null`
+  or `heap b` — plus an offset), `Instruction`
+  (`load`, `store`, `alloc`, `addCU8`), `Tick` (parameterised by byte
+  order `Endian`) indexed by the number of arguments and results. Rules
+  written so far: `addCU8`, `allocOk`, `allocNull`, `load`, `store`
 - `State`: `heap : BlockUid → Option HeapBlock`, a `HeapBlock` an array
   of `Grain` (a byte or poison, never written); `qHeapAllocs` hands out
   fresh uids, never reused. `State.WF` (every allocated uid is below the
@@ -36,7 +37,7 @@ Design rationale is in [DESIGN.md](DESIGN.md).
       of `Tick`; `assign` with several destinations
 - [ ] Machine, verified on its own:
   - [x] `Tick` rules: `addCU8`, `alloc` (`allocOk`/`allocNull`), `load`
-  - [ ] `Tick` rules: `store`
+  - [x] `Tick` rules: `store`
   - [ ] more instructions as `natAdd` needs them (comparisons, `Add`,
         `RoundUp` with an overflow flag)
   - [ ] lemmas once `load`/`store` have rules: load after store, store
@@ -89,3 +90,5 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - Block attributes (region heap/static/stack, access rights, owner thread):
   `State.heap : BlockUid → Option Block`; for now `Provenance` has only
   `heap`, other kinds of memory would extend it with more variants
+- Storing pointers in memory: CompCert-style, a third `Grain` variant
+  holding fragment `i` of a pointer; `natAdd` does not need it
