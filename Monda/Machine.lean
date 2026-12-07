@@ -22,6 +22,11 @@ theorem ADDR_BITS_ge8 : 8 ≤ ADDR_BITS := by
   decide
 
 
+/-- Number of grains (bytes) an address spans. -/
+
+def ADDR_SIZE : Nat := ADDR_BITS / 8
+
+
 /-- Identity of an allocated block. Only equality is meaningful. -/
 
 structure BlockUid where
@@ -51,12 +56,13 @@ instance : HAdd Pointer Nat Pointer where
   hAdd p d := { p with offset := p.offset + d }
 
 
-/-- A byte of memory: a concrete value or poison (never written). -/
+/-- A byte of memory: a concrete value, poison (never written), or
+fragment `i` of a pointer, CompCert-style. -/
 
 inductive Grain
   | poison
-  | val (v : UInt8)
-  deriving DecidableEq
+  | val  (v : UInt8)
+  | frag (p : Pointer) (i : Fin ADDR_SIZE)
 
 
 /-- Width of a memory access. -/
@@ -75,7 +81,28 @@ def Width.size : Width → Nat
   | .b8 => 8
 
 
-/-- Sign carried by a `num` register, independent of its bytes. `store`
+/-- Width whose `size` is `n`, if any. -/
+
+def Width.ofSize : Nat → Option Width
+  | 1 => some .b1
+  | 2 => some .b2
+  | 4 => some .b4
+  | 8 => some .b8
+  | _ => none
+
+
+/-- Width of an address: as many grains as `ADDR_BITS` needs. -/
+
+def ADDR_WIDTH : Width :=
+  (Width.ofSize ADDR_SIZE).get (by unfold ADDR_SIZE ADDR_BITS; decide)
+
+
+theorem ADDR_WIDTH_size : ADDR_WIDTH.size = ADDR_SIZE := by
+  unfold ADDR_WIDTH ADDR_SIZE ADDR_BITS
+  decide
+
+
+/-- Sign carried by a register, independent of its bytes. `store`
 ignores it. -/
 
 inductive Sign
@@ -83,20 +110,44 @@ inductive Sign
   deriving DecidableEq
 
 
-/-- A register value: a machine word. `u1` is a flag (carry, comparison
-result). `num` holds a numeric register's bytes as `Grain`, least
-significant first, regardless of `Endian` — `Endian` only governs the order
-`load`/`store` use between memory and a register. Each byte may
-independently be poison. Unsigned and signed registers of the same width
+/-- A register value: a machine word, its `grains` least significant
+first, regardless of `Endian` — `Endian` only governs the order
+`load`/`store` use between memory and a register. Each grain may
+independently be poison or a pointer fragment. Unsigned and signed registers of the same width
 carry the same bytes and differ only in how a register is interpreted, not
-in representation. Language values are not machine values: the frontend
-lowers them to words and pointers. -/
+in representation. A flag (carry, comparison) is a plain `b1` register
+holding `0`/`1`; `sz`/`ptr` build the address-width register for a size or
+a pointer. Language values are not machine values: the frontend lowers
+them to words and pointers. -/
 
-inductive Register
-  | u1  : Bool → Register
-  | num : (w : Width) → Sign → Vector Grain w.size → Register
-  | sz  : BitVec ADDR_BITS → Register
-  | ptr : Pointer → Register
+structure Register where
+  w      : Width
+  s      : Sign
+  grains : Vector Grain w.size
+
+
+/-- `n`'s `ADDR_SIZE` grains, least-significant first. -/
+
+def natToGrains (n : Nat) : Vector Grain ADDR_WIDTH.size :=
+  Vector.ofFn (fun i => .val (UInt8.ofNat (n / 256 ^ i.val)))
+
+
+/-- `p`'s `ADDR_SIZE` grains, as CompCert-style pointer fragments. -/
+
+def ptrToGrains (p : Pointer) : Vector Grain ADDR_WIDTH.size :=
+  Vector.ofFn (fun i => .frag p (i.cast ADDR_WIDTH_size))
+
+
+/-- The register of address width holding `n`. -/
+
+def Register.sz (n : BitVec ADDR_BITS) : Register :=
+  { w := ADDR_WIDTH, s := .unsigned, grains := natToGrains n.toNat }
+
+
+/-- The register of address width holding pointer `p`. -/
+
+def Register.ptr (p : Pointer) : Register :=
+  { w := ADDR_WIDTH, s := .unsigned, grains := ptrToGrains p }
 
 
 /-- Bytes to a number, least-significant byte first; `none` if any byte
@@ -106,15 +157,19 @@ def Grain.vecToNat : {n : Nat} → Vector Grain n → Option Nat
   | 0,     _ => some 0
   | _ + 1, v =>
     match v.head with
-    | .poison => none
-    | .val b  => (Grain.vecToNat v.tail).map (fun r => b.toNat + 256 * r)
+    | .poison  => none
+    | .frag .. => none
+    | .val b   => (Grain.vecToNat v.tail).map (fun r => b.toNat + 256 * r)
 
 
 /-- Truthiness in `ite`: a set flag. Anything else is false. -/
 
 def Register.truthy : Register → Bool
-  | .u1 b => b
-  | _     => false
+  | ⟨.b1, _, g⟩ =>
+    match Grain.vecToNat g with
+    | some n => n != 0
+    | none   => false
+  | _ => false
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -329,7 +384,7 @@ def loadVal (e : Endian) (p : Pointer) (w : Width) (s : Sign) (block : HeapBlock
     match e with
     | .little => memGrains
     | .big    => memGrains.reverse
-  .num w s regGrains
+  ⟨w, s, regGrains⟩
 
 
 /-- `block` with its `w.size` grains at `p.offset` replaced by `regGrains`,
@@ -383,9 +438,10 @@ inductive Tick (e : Endian) : {k m : Nat} →
   -- addCU8 (a, b, carry) : (sum, carry'), state is not affected
   | addCU8 {st : State} {a b : UInt8} {c : Bool} :
     Tick e .addCU8
-      #v[.num .b1 .unsigned #v[.val a], .num .b1 .unsigned #v[.val b], .u1 c] st
-      #v[.num .b1 .unsigned #v[.val $ .ofNat $ a.toNat + b.toNat + c.toNat],
-         .u1 $ decide $ 256 ≤ a.toNat + b.toNat + c.toNat] st
+      #v[⟨.b1, .unsigned, #v[.val a]⟩, ⟨.b1, .unsigned, #v[.val b]⟩,
+         ⟨.b1, .unsigned, #v[.val $ if c then 1 else 0]⟩] st
+      #v[⟨.b1, .unsigned, #v[.val $ .ofNat $ a.toNat + b.toNat + c.toNat]⟩,
+         ⟨.b1, .unsigned, #v[.val $ if 256 ≤ a.toNat + b.toNat + c.toNat then 1 else 0]⟩] st
 
   -- alloc (size) : pointer, a fresh block filled with poison; zeroing it
   -- out is a separate memset
@@ -417,7 +473,7 @@ inductive Tick (e : Endian) : {k m : Nat} →
     inbound (p + w.size) block →
     aligned p w →
     Tick e .store
-      #v[.ptr p, .num w s regGrains] st
+      #v[.ptr p, ⟨w, s, regGrains⟩] st
       #v[] (setBlockAt st p (storeVal e p w regGrains block))
 
 end Monda

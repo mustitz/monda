@@ -7,15 +7,15 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - Lake project with two libraries: `Monda` (core + Monda instance) and `Examples`
 - Core AST (`Lang`, `Term`, `Stmt`, `Block`) compiles; `assign` holds
   destinations and arguments as `Vector`s
-- One concrete machine (`Machine`): `Register` (machine words and
-  pointers; numeric registers are one `num` constructor holding a
-  `Width`, a `Sign` and its bytes), `Pointer` (a `Provenance` — `null`
+- One concrete machine (`Machine`): `Register` (a record of `Width`,
+  `Sign` and its `Grain`s; `sz`/`ptr` build the address-width register
+  for a size or a pointer), `Pointer` (a `Provenance` — `null`
   or `heap b` — plus an offset), `Instruction`
   (`load`, `store`, `alloc`, `addCU8`), `Tick` (parameterised by byte
   order `Endian`) indexed by the number of arguments and results. Rules
   written so far: `addCU8`, `allocOk`, `allocNull`, `load`, `store`
 - `State`: `heap : BlockUid → Option HeapBlock`, a `HeapBlock` an array
-  of `Grain` (a byte or poison, never written); `qHeapAllocs` hands out
+  of `Grain` (a byte, poison, or a pointer fragment, never written); `qHeapAllocs` hands out
   fresh uids, never reused. `State.WF` (every allocated uid is below the
   counter) is proved preserved by `alloc` and `free`; `alloc` is proved
   fresh, `free` is proved to leave its block unallocated. `Pointer.Valid`,
@@ -90,5 +90,3 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - Block attributes (region heap/static/stack, access rights, owner thread):
   `State.heap : BlockUid → Option Block`; for now `Provenance` has only
   `heap`, other kinds of memory would extend it with more variants
-- Storing pointers in memory: CompCert-style, a third `Grain` variant
-  holding fragment `i` of a pointer; `natAdd` does not need it
