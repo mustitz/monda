@@ -123,8 +123,8 @@ One concrete virtual machine shared by all languages, an analogue of the
 JVM or LLVM: a verified assembler. It knows nothing about the AST. A
 language may use only part of it; a GC may be added later.
 
-- `Register`, `State`, `HeapBlock`, `Grain`, `Instruction`, `Tick`,
-  `Register.truthy`
+- `Register`, `State`, `HeapBlock`, `Grain`, `Provenance`, `Pointer`,
+  `Width`, `Sign`, `Instruction`, `Tick`, `Register.truthy`
 - Control flow is not the machine's: `ite`, `loop` and calls live in the
   core AST. The machine only says whether a register leads into `then`
   (`truthy`), like a branch instruction
@@ -133,7 +133,27 @@ language may use only part of it; a GC may be added later.
   and results `m`; each rule fixes its own, so arity is stored nowhere else
 - Wrapping and checked arithmetic are different instructions
 - Registers are machine words: `u1` (a flag: carry, comparison), `u8`…`u64`,
-  `i8`…`i64` and `ptr`. A `Pointer` is `null` or a block; `null` is separate
+  `i8`…`i64` and `ptr`. Multi-byte registers hold `Grain`s, least
+  significant byte first, independent of `Endian`; `u` and `i` of the
+  same width are the same bytes, interpreted differently
+- Poison is per byte (`Grain`), not per register: making a whole register
+  poison would force copying a partially-written word (e.g. a struct
+  field written byte by byte, later read back as a word) to be
+  all-or-nothing, which it is not. `load` copies poison bytes as they
+  are; only *using* a poison byte gets stuck (`addCU8` on poison). A read
+  must never get stuck: that would rule out correct code, and reworking
+  `Register` later would break every match on it
+- `Pointer` is a `Provenance` (`null` or `heap b`) plus an offset; `null`
+  carries an offset too, so pointer arithmetic is uniform across both
+  cases, and bounds/validity are checked only where a pointer is used
+  (`peek`/`poke`/`load`), not where it is built or moved. New kinds of
+  memory (stack, static data, GC-managed) extend `Provenance` with more
+  variants, not `Pointer`. When this lowers to C, arithmetic on a
+  possibly-null pointer has to go through an integer type, since pointer
+  arithmetic on `NULL` is undefined behaviour in C
+- `isNull p` is exactly `p = ⟨.null, 0⟩`, checked by equality: that is
+  what `alloc` returns on out-of-memory (`allocNull`), and what a
+  translation to C produces as well
 - Language values are not machine values: a `Nat`, `String`, structure or
   closure is lowered by the frontend and related to the model by refinement
 - Memory: numbered blocks, as in CompCert: `State.heap : BlockUid →
@@ -141,11 +161,16 @@ language may use only part of it; a GC may be added later.
   poison (never written). A counter `qHeapAllocs` hands out fresh uids;
   `State.WF` says no allocated block's uid is at or past the counter,
   preserved by `alloc` and `free`. The machine does not know what a block
-  holds, only that it is allocated and how big it is. A pointer names a
-  block and an offset inside it (`Pointer.heap : BlockUid → Nat → Pointer`),
-  `null` is a separate case; `Pointer.Valid` requires the block to be
-  allocated and the offset in range, and `peek`/`poke` read and write one
-  grain at a valid pointer
+  holds, only that it is allocated and how big it is. `Pointer.Valid`
+  requires the block named by a `.heap` provenance to be allocated and the
+  offset in range; `peek`/`poke` read and write one grain at a valid pointer
+- `load` takes its `Width` (in grains, `b1`…`b8`, the same unit as a
+  layout) and `Sign` as part of the instruction; `Endian` is a parameter
+  of `Tick`, shared by the whole run, and only reverses bytes for `.big`.
+  Its side conditions: the pointer's block is allocated (`blockAt`), the
+  accessed range stays within it (`inbound`), and the access is aligned
+  to `Width.size` — strict, because an unaligned access is undefined
+  behaviour in C
 - The heap as a language sees it (`MondaHeap`) is a different thing: a
   value may consist of several allocations. It is related to machine memory
   by abstraction (`IsT`, see Operations)

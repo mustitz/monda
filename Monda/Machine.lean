@@ -29,36 +29,26 @@ structure BlockUid where
   deriving DecidableEq
 
 
-/-- A machine pointer: null or an address inside a block. -/
+/-- Where a pointer's address space comes from: nowhere (`null`) or an
+allocated block. -/
 
-inductive Pointer
-  | null : Pointer
-  | heap : BlockUid → Nat → Pointer
-
-
-/-- A register value: a machine word. `u1` is a flag (carry, comparison
-result). Language values are not machine values: the frontend lowers them
-to words and pointers. -/
-
-inductive Register
-  | u1  : Bool   → Register
-  | u8  : UInt8  → Register
-  | u16 : UInt16 → Register
-  | u32 : UInt32 → Register
-  | u64 : UInt64 → Register
-  | i8  : UInt8  → Register
-  | i16 : UInt16 → Register
-  | i32 : UInt32 → Register
-  | i64 : UInt64 → Register
-  | sz  : BitVec ADDR_BITS → Register
-  | ptr : Pointer → Register
+inductive Provenance
+  | null : Provenance
+  | heap : BlockUid → Provenance
 
 
-/-- Truthiness in `ite`: a set flag. Anything else is false. -/
+/-- A machine pointer: a provenance and an offset into it. Every
+pointer, including `null`, carries an offset. -/
 
-def Register.truthy : Register → Bool
-  | .u1 b => b
-  | _     => false
+structure Pointer where
+  provenance : Provenance
+  offset     : Nat
+
+
+/-- Shift a pointer forward by `d` grains; only the offset moves. -/
+
+instance : HAdd Pointer Nat Pointer where
+  hAdd p d := { p with offset := p.offset + d }
 
 
 /-- A byte of memory: a concrete value or poison (never written). -/
@@ -67,6 +57,47 @@ inductive Grain
   | poison
   | val (v : UInt8)
   deriving DecidableEq
+
+
+/-- A register value: a machine word. `u1` is a flag (carry, comparison
+result). The other numeric registers hold their bytes as `Grain`, least
+significant first, regardless of `Endian` — `Endian` only governs the order
+`load`/`store` use between memory and a register. Each byte may
+independently be poison. `u` and `i` of the same width carry the same
+bytes and differ only in how a register is interpreted, not in
+representation. Language values are not machine values: the frontend
+lowers them to words and pointers. -/
+
+inductive Register
+  | u1  : Bool           → Register
+  | u8  : Grain          → Register
+  | u16 : Vector Grain 2 → Register
+  | u32 : Vector Grain 4 → Register
+  | u64 : Vector Grain 8 → Register
+  | i8  : Grain          → Register
+  | i16 : Vector Grain 2 → Register
+  | i32 : Vector Grain 4 → Register
+  | i64 : Vector Grain 8 → Register
+  | sz  : BitVec ADDR_BITS → Register
+  | ptr : Pointer → Register
+
+
+/-- Bytes to a number, least-significant byte first; `none` if any byte
+is poison. -/
+
+def Grain.vecToNat : {n : Nat} → Vector Grain n → Option Nat
+  | 0,     _ => some 0
+  | _ + 1, v =>
+    match v.head with
+    | .poison => none
+    | .val b  => (Grain.vecToNat v.tail).map (fun r => b.toNat + 256 * r)
+
+
+/-- Truthiness in `ite`: a set flag. Anything else is false. -/
+
+def Register.truthy : Register → Bool
+  | .u1 b => b
+  | _     => false
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -194,16 +225,16 @@ theorem State.alloc_fresh (st : State) (n : Nat) : st.WF → st.heap (st.alloc n
   exact hwf _ (Nat.le_refl _)
 
 
-/-- Valid pointer: `null` never is, `heap b i` is valid when block `b` is
-allocated and `i` is inside it. -/
+/-- Valid pointer: `null` never is; a `heap b` pointer is valid when block
+`b` is allocated and the pointer's offset is inside it. -/
 
 def Pointer.Valid (p : Pointer) (st : State) : Prop :=
-  match p with
-  | .null    => False
-  | .heap b i =>
+  match p.provenance with
+  | .null   => False
+  | .heap b =>
     match st.heap b with
-    | none     => False
-    | some blk => i < blk.grains.size
+    | none       => False
+    | some block => p.offset < block.grains.size
 
 
 instance (p : Pointer) (st : State) : Decidable (p.Valid st) := by
@@ -214,32 +245,67 @@ instance (p : Pointer) (st : State) : Decidable (p.Valid st) := by
 /-- Byte at pointer `p`. -/
 
 def State.peek (st : State) (p : Pointer) (h : p.Valid st) : Grain :=
-  match p, h with
-  | .null, h     => absurd h (by simp [Pointer.Valid])
-  | .heap b i, h =>
+  match hprov : p.provenance, h with
+  | .null, h   => absurd h (by simp [Pointer.Valid, hprov])
+  | .heap b, h =>
     match hb : st.heap b with
-    | none     => absurd h (by simp [Pointer.Valid, hb])
-    | some blk => blk.grains[i]'(by simpa [Pointer.Valid, hb] using h)
+    | none       => absurd h (by simp [Pointer.Valid, hprov, hb])
+    | some block => block.grains[p.offset]'(by simpa [Pointer.Valid, hprov, hb] using h)
 
 
 /-- Write the byte at pointer `p`. -/
 
 def State.poke (st : State) (p : Pointer) (v : Grain) (h : p.Valid st) : State :=
-  match p, h with
-  | .null, h     => absurd h (by simp [Pointer.Valid])
-  | .heap b i, h =>
+  match hprov : p.provenance, h with
+  | .null, h   => absurd h (by simp [Pointer.Valid, hprov])
+  | .heap b, h =>
     match hb : st.heap b with
-    | none     => absurd h (by simp [Pointer.Valid, hb])
-    | some blk =>
-      have h' : i < blk.grains.size := by simpa [Pointer.Valid, hb] using h
-      let newBlk : HeapBlock := ⟨blk.grains.set i v h'⟩
+    | none       => absurd h (by simp [Pointer.Valid, hprov, hb])
+    | some block =>
+      have h' : p.offset < block.grains.size := by simpa [Pointer.Valid, hprov, hb] using h
+      let newBlk : HeapBlock := ⟨block.grains.set p.offset v h'⟩
       st.updateBlock b (some newBlk)
+
+
+/-- `p` points into `block`: `null` never does. -/
+
+def State.blockAt (st : State) (p : Pointer) (block : HeapBlock) : Prop :=
+  match p.provenance with
+  | .null   => False
+  | .heap b => st.heap b = some block
 
 
 /-- Width of a memory access. -/
 
 inductive Width
-  | b8 | b16 | b32 | b64
+  | b1 | b2 | b4 | b8
+  deriving DecidableEq
+
+
+/-- Number of grains (bytes) a width spans. -/
+
+def Width.size : Width → Nat
+  | .b1 => 1
+  | .b2 => 2
+  | .b4 => 4
+  | .b8 => 8
+
+
+/-- `p`'s offset does not run past the end of `block`. Meant to be read
+at `p + w.size`: the pointer one past the accessed range. -/
+
+def inbound (p : Pointer) (block : HeapBlock) : Prop :=
+  match p.provenance with
+  | .null   => False
+  | .heap _ => p.offset ≤ block.grains.size
+
+
+/-- `p`'s offset is a multiple of `w.size`. -/
+
+def aligned (p : Pointer) (w : Width) : Prop :=
+  match p.provenance with
+  | .null   => False
+  | .heap _ => p.offset % w.size = 0
 
 
 /-- Byte order of multi-byte memory access. A parameter of the machine,
@@ -250,11 +316,42 @@ inductive Endian
   deriving DecidableEq
 
 
+/-- Sign of a `load`: whether the result is the `u` or the `i` register
+variant of its width. -/
+
+inductive Sign
+  | unsigned | signed
+  deriving DecidableEq
+
+
+/-- The register of width `w` and sign `s` built from the `w.size`
+grains at `p` in `block`. Grains past the end default to `poison`,
+unreachable once `inbound`/`aligned` hold. `little` reads memory in
+register order, `big` reverses it. -/
+
+def loadVal (e : Endian) (p : Pointer) (w : Width) (s : Sign) (block : HeapBlock) : Register :=
+  let memBytes : Vector Grain w.size :=
+    Vector.ofFn (fun j : Fin w.size => block.grains.getD (p.offset + j.val) .poison)
+  let regBytes : Vector Grain w.size :=
+    match e with
+    | .little => memBytes
+    | .big    => memBytes.reverse
+  match w, s, regBytes with
+  | .b1, .unsigned, v => .u8  (v[0]'(by decide))
+  | .b1, .signed,   v => .i8  (v[0]'(by decide))
+  | .b2, .unsigned, v => .u16 v
+  | .b2, .signed,   v => .i16 v
+  | .b4, .unsigned, v => .u32 v
+  | .b4, .signed,   v => .i32 v
+  | .b8, .unsigned, v => .u64 v
+  | .b8, .signed,   v => .i64 v
+
+
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load   : Width → Instruction   -- load w (block, offset) : value
-  | store  : Width → Instruction   -- store w (block, offset, value)
+  | load   : Width → Sign → Instruction  -- load w s (ptr) : value
+  | store  : Width → Instruction   -- store w (ptr, value)
   | alloc  : Instruction           -- alloc (size) : pointer
   | addCU8 : Instruction           -- addCU8 (a, b, carry) : (sum, carry)
 
@@ -271,8 +368,8 @@ inductive Tick (e : Endian) : {k m : Nat} →
   -- addCU8 (a, b, carry) : (sum, carry'), state is not affected
   | addCU8 {st : State} {a b : UInt8} {c : Bool} :
     Tick e .addCU8
-      #v[.u8 a, .u8 b, .u1 c] st
-      #v[.u8 $ .ofNat $ a.toNat + b.toNat + c.toNat,
+      #v[.u8 (.val a), .u8 (.val b), .u1 c] st
+      #v[.u8 (.val $ .ofNat $ a.toNat + b.toNat + c.toNat),
          .u1 $ decide $ 256 ≤ a.toNat + b.toNat + c.toNat] st
 
   -- alloc (size) : pointer, a fresh block filled with poison; zeroing it
@@ -280,11 +377,21 @@ inductive Tick (e : Endian) : {k m : Nat} →
   | allocOk {st : State} {n : BitVec ADDR_BITS} :
     Tick e .alloc
       #v[.sz n] st
-      #v[.ptr (.heap (st.alloc n.toNat).2 0)] (st.alloc n.toNat).1
+      #v[.ptr ⟨.heap (st.alloc n.toNat).2, 0⟩] (st.alloc n.toNat).1
 
   -- alloc (size) : null, out of memory, size=0 never fails
   | allocNull {st : State} {n : BitVec ADDR_BITS} :
     n ≠ 0 →
-    Tick e .alloc #v[.sz n] st #v[.ptr .null] st
+    Tick e .alloc #v[.sz n] st #v[.ptr ⟨.null, 0⟩] st
+
+  -- load w s (ptr) : value, w.size grains starting at ptr, poison copied
+  -- as is; state is not affected
+  | load {st : State} {p : Pointer} {w : Width} {s : Sign} {block : HeapBlock} :
+    st.blockAt p block →
+    inbound (p + w.size) block →
+    aligned p w →
+    Tick e (.load w s)
+      #v[.ptr p] st
+      #v[loadVal e p w s block] st
 
 end Monda

@@ -76,6 +76,6 @@ def MondaSem : Sem MondaL where
 /-- `v` is the null pointer. A procedure that returns a pointer
 reports OOM by returning null. -/
 
-def isNull (v : Register) : Prop := v = Register.ptr .null
+def isNull (v : Register) : Prop := v = Register.ptr ⟨.null, 0⟩
 
 end Monda

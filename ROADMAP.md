@@ -8,10 +8,11 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - Core AST (`Lang`, `Term`, `Stmt`, `Block`) compiles; `assign` holds
   destinations and arguments as `Vector`s
 - One concrete machine (`Machine`): `Register` (machine words and
-  pointers), `Instruction` (`load`, `store`, `alloc`, `addCU8`), `Tick`
+  pointers), `Pointer` (a `Provenance` — `null` or `heap b` — plus an
+  offset), `Instruction` (`load`, `store`, `alloc`, `addCU8`), `Tick`
   (parameterised by byte order `Endian`) indexed by the number of
   arguments and results. Rules written so far: `addCU8`, `allocOk`,
-  `allocNull`; `load` and `store` still need rules
+  `allocNull`, `load`; `store` still needs a rule
 - `State`: `heap : BlockUid → Option HeapBlock`, a `HeapBlock` an array
   of `Grain` (a byte or poison, never written); `qHeapAllocs` hands out
   fresh uids, never reused. `State.WF` (every allocated uid is below the
@@ -34,8 +35,8 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - [x] One concrete machine instead of a parameter; arity through the indices
       of `Tick`; `assign` with several destinations
 - [ ] Machine, verified on its own:
-  - [x] `Tick` rules: `addCU8`, `alloc` (`allocOk`/`allocNull`)
-  - [ ] `Tick` rules: `store`, `load`
+  - [x] `Tick` rules: `addCU8`, `alloc` (`allocOk`/`allocNull`), `load`
+  - [ ] `Tick` rules: `store`
   - [ ] more instructions as `natAdd` needs them (comparisons, `Add`,
         `RoundUp` with an overflow flag)
   - [ ] lemmas once `load`/`store` have rules: load after store, store
@@ -86,4 +87,5 @@ Design rationale is in [DESIGN.md](DESIGN.md).
   - `loop []` has no derivation
   - `block body = loop (body ++ [brk 0])`, needs lifting `brk`/`cont` by one
 - Block attributes (region heap/static/stack, access rights, owner thread):
-  `State.heap : BlockUid → Option Block`; for now every pointer is heap
+  `State.heap : BlockUid → Option Block`; for now `Provenance` has only
+  `heap`, other kinds of memory would extend it with more variants
