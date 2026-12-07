@@ -323,31 +323,31 @@ unreachable once `inbound`/`aligned` hold. `little` reads memory in
 register order, `big` reverses it. -/
 
 def loadVal (e : Endian) (p : Pointer) (w : Width) (s : Sign) (block : HeapBlock) : Register :=
-  let memBytes : Vector Grain w.size :=
+  let memGrains : Vector Grain w.size :=
     Vector.ofFn (fun j : Fin w.size => block.grains.getD (p.offset + j.val) .poison)
-  let regBytes : Vector Grain w.size :=
+  let regGrains : Vector Grain w.size :=
     match e with
-    | .little => memBytes
-    | .big    => memBytes.reverse
-  .num w s regBytes
+    | .little => memGrains
+    | .big    => memGrains.reverse
+  .num w s regGrains
 
 
-/-- `block` with its `w.size` grains at `p.offset` replaced by `bytes`,
-mirroring `loadVal`: `little` writes `bytes` in memory order, `big`
+/-- `block` with its `w.size` grains at `p.offset` replaced by `regGrains`,
+mirroring `loadVal`: `little` writes `regGrains` in memory order, `big`
 reverses it first. -/
 
 def storeVal
   (e : Endian) (p : Pointer) (w : Width)
-  (bytes : Vector Grain w.size) (block : HeapBlock)
+  (regGrains : Vector Grain w.size) (block : HeapBlock)
 : HeapBlock :=
-  let memBytes : Vector Grain w.size :=
+  let memGrains : Vector Grain w.size :=
     match e with
-    | .little => bytes
-    | .big    => bytes.reverse
+    | .little => regGrains
+    | .big    => regGrains.reverse
   let grains' : Array Grain :=
     Array.ofFn (fun i : Fin block.grains.size =>
       if h : p.offset ≤ i.val ∧ i.val < p.offset + w.size then
-        memBytes[i.val - p.offset]'(by omega)
+        memGrains[i.val - p.offset]'(by omega)
       else
         block.grains[i])
   ⟨grains'⟩
@@ -412,12 +412,12 @@ inductive Tick (e : Endian) : {k m : Nat} →
   -- store (ptr, value) : (), w.size grains at ptr replaced, poison
   -- written as is
   | store {st : State} {p : Pointer} {w : Width} {s : Sign}
-      {bytes : Vector Grain w.size} {block : HeapBlock} :
+      {regGrains : Vector Grain w.size} {block : HeapBlock} :
     st.blockAt p block →
     inbound (p + w.size) block →
     aligned p w →
     Tick e .store
-      #v[.ptr p, .num w s bytes] st
-      #v[] (setBlockAt st p (storeVal e p w bytes block))
+      #v[.ptr p, .num w s regGrains] st
+      #v[] (setBlockAt st p (storeVal e p w regGrains block))
 
 end Monda
