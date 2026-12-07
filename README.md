@@ -1,8 +1,8 @@
 # Monda
 
-A hobby experiment: a Pascal/Ada-like systems language with contracts,
-where code and mathematics live in one world. Programs are verified in
-Lean via a deep embedding into a language-independent semantic core.
+A hobby experiment: MuVM, a verified analogue of LLVM.
+The machine, language and semantics of MuVM are defined in Lean, and programs are proved in Lean.
+The Monda language on top of MuVM is deferred.
 
 Early stage, nothing is fixed.
 
@@ -17,10 +17,10 @@ Lean version is pinned in `lean-toolchain`.
 
 ## Layout
 
-- `Monda/`: the library (generic core and the Monda instance)
-- `Examples/`: tests, hand-written for now as if generated from `.monda` sources
+- `Monda/`: the library: machine, AST and semantics of MuVM
+- `Examples/`: examples, written by hand
 
 ## Docs
 
-- [DESIGN.md](DESIGN.md): design decisions and their rationale
-- [ROADMAP.md](ROADMAP.md): current state, next steps, open questions
+- [DESIGN.md](DESIGN.md): design decisions
+- [ROADMAP.md](ROADMAP.md): state, next steps, deferred
