@@ -82,7 +82,7 @@ core, machine ← semantics ← Monda instance ← examples.
 - `break`/`continue` outside a loop are unrepresentable
 - No compound values. `assign` has several destinations, `xs := f(args)`,
   and the AST holds destinations and arguments as `Vector`s: an instruction
-  with two results (`addCU8`: sum and carry) writes two registers, one with
+  with two results (`add`: sum and overflow) writes two registers, one with
   no results (`store`) writes none
 - No call statement: `f(args)` is `[] := f(args)`, fewer cases in every proof
 - No goto: proofs get too hard. No Wasm-style `block`:
@@ -146,7 +146,7 @@ language may use only part of it; a GC may be added later.
   poison would force copying a partially-written word (e.g. a struct
   field written byte by byte, later read back as a word) to be
   all-or-nothing, which it is not. `load` copies poison bytes as they
-  are; only *using* a poison byte gets stuck (`addCU8` on poison). A read
+  are; only *using* a poison byte gets stuck (`add` on poison). A read
   must never get stuck: that would rule out correct code, and reworking
   `Register` later would break every match on it
 - `Pointer` is a `Provenance` (`null` or `heap b`) plus an offset; `null`

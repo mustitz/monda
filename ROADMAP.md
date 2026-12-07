@@ -11,9 +11,9 @@ Design rationale is in [DESIGN.md](DESIGN.md).
   `Sign` and its `Grain`s; `sz`/`ptr` build the address-width register
   for a size or a pointer), `Pointer` (a `Provenance` — `null`
   or `heap b` — plus an offset), `Instruction`
-  (`load`, `store`, `alloc`, `addCU8`), `Tick` (parameterised by byte
+  (`load`, `store`, `alloc`, `add`), `Tick` (parameterised by byte
   order `Endian`) indexed by the number of arguments and results. Rules
-  written so far: `addCU8`, `allocOk`, `allocNull`, `load`, `store`
+  written so far: `add`, `allocOk`, `allocNull`, `load`, `store`
 - `State`: `heap : BlockUid → Option HeapBlock`, a `HeapBlock` an array
   of `Grain` (a byte, poison, or a pointer fragment, never written); `qHeapAllocs` hands out
   fresh uids, never reused. `State.WF` (every allocated uid is below the
@@ -36,9 +36,9 @@ Design rationale is in [DESIGN.md](DESIGN.md).
 - [x] One concrete machine instead of a parameter; arity through the indices
       of `Tick`; `assign` with several destinations
 - [ ] Machine, verified on its own:
-  - [x] `Tick` rules: `addCU8`, `alloc` (`allocOk`/`allocNull`), `load`
+  - [x] `Tick` rules: `add`, `alloc` (`allocOk`/`allocNull`), `load`
   - [x] `Tick` rules: `store`
-  - [ ] more instructions as `natAdd` needs them (comparisons, `Add`,
+  - [ ] more instructions as `natAdd` needs them (comparisons,
         `RoundUp` with an overflow flag)
   - [ ] lemmas once `load`/`store` have rules: load after store, store
         does not touch other blocks, determinism except `alloc`
@@ -49,7 +49,7 @@ Design rationale is in [DESIGN.md](DESIGN.md).
       Monda instance), `asm` maps names to instructions
 - [ ] Calls of user functions: table `P` of bodies, a second rule for
       `.assign` when `S.asm f = none`
-- [ ] `natAdd` rewritten for the real instructions (`addCU8`, ...)
+- [ ] `natAdd` rewritten for the real instructions (`add`, ...)
 - [ ] Generated getters and setters for `MondaNat` fields, their lemmas and proofs
 - [ ] `MondaHeap` as the language-level heap, `IsNat` from the layout, the
       invariants of `MondaNat` and `val`

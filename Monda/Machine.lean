@@ -172,6 +172,62 @@ def Register.truthy : Register → Bool
   | _ => false
 
 
+def consGrains {n : Nat} (x : Grain) (xs : Vector Grain n) : Vector Grain (n+1) :=
+  ⟨#[x] ++ xs.toArray, by simp; omega⟩
+
+
+def addGrains
+  {w : Width} (s : Sign) (g₁ g₂ : Vector Grain w.size)
+: Vector Grain w.size × Vector Grain w.size :=
+  let (sumGrains, ovf, poisoned) :=
+    match s with
+    | .unsigned => unsignedGo g₁ g₂ 0
+    | .signed   => signedGo g₁ g₂ 0
+  let ovfGrains : Vector Grain w.size :=
+    if poisoned then Vector.replicate w.size .poison
+    else Vector.ofFn (fun i : Fin w.size => if i.val = 0 then .val (UInt8.ofNat ovf.val) else .val 0)
+  (sumGrains, ovfGrains)
+where
+  unsignedGo : {n : Nat} → Vector Grain n → Vector Grain n → Fin 2 → Vector Grain n × Fin 2 × Bool
+    | 0,     _,  _,  carry => (#v[], carry, false)
+    | n+1,   g₁, g₂, carry =>
+      match g₁.head, g₂.head with
+      | .val a, .val b =>
+        let total := a.toNat + b.toNat + carry.val
+        let (byte, carry') : UInt8 × Fin 2 :=
+          if total ≥ 256 then (UInt8.ofNat (total - 256), 1) else (UInt8.ofNat total, 0)
+        let (rest, carryOut, poisoned) := unsignedGo g₁.tail g₂.tail carry'
+        (consGrains (.val byte) rest, carryOut, poisoned)
+      | _, _ => (Vector.replicate (n+1) .poison, carry, true)
+  signedGo : {n : Nat} → Vector Grain n → Vector Grain n → Fin 2 → Vector Grain n × Fin 2 × Bool
+    | 0,     _,  _,  carry => (#v[], carry, false)
+    | n+1,   g₁, g₂, carry =>
+      match g₁.head, g₂.head with
+      | .val a, .val b =>
+        let total := a.toNat + b.toNat + carry.val
+        let (byte, carry') : UInt8 × Fin 2 :=
+          if total ≥ 256 then (UInt8.ofNat (total - 256), 1) else (UInt8.ofNat total, 0)
+        match n with
+        | 0 =>
+          let signBit (x : UInt8) : Bool := 128 ≤ x.toNat
+          let ovf : Fin 2 := if signBit a == signBit b && signBit a != signBit byte then 1 else 0
+          (consGrains (.val byte) #v[], ovf, false)
+        | _ + 1 =>
+          let (rest, ovf, poisoned) := signedGo g₁.tail g₂.tail carry'
+          (consGrains (.val byte) rest, ovf, poisoned)
+      | _, _ => (Vector.replicate (n+1) .poison, carry, true)
+
+
+def Register.add
+  {w : Width} {s : Sign} (r₁ r₂ : Register)
+  (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (_ : r₁.s = s) (_ : r₂.s = s)
+: Register × Register :=
+  let g₁ : Vector Grain w.size := hw₁ ▸ r₁.grains
+  let g₂ : Vector Grain w.size := hw₂ ▸ r₂.grains
+  let (sumGrains, ovfGrains) := addGrains s g₁ g₂
+  (⟨w, s, sumGrains⟩, ⟨w, s, ovfGrains⟩)
+
+
 /-- One allocated block of memory: an array of grains. An unwritten
 grain is poison. -/
 
@@ -423,7 +479,7 @@ inductive Instruction
   | load   : Width → Sign → Instruction  -- load w s (ptr) : value
   | store  : Instruction           -- store (ptr, value)
   | alloc  : Instruction           -- alloc (size) : pointer
-  | addCU8 : Instruction           -- addCU8 (a, b, carry) : (sum, carry)
+  | add    : Instruction           -- add (a, b) : (sum, overflow)
 
 
 /-- One step of the machine: an instruction takes `k` register values and
@@ -435,13 +491,12 @@ machine's byte order; it does not change during a run. -/
 inductive Tick (e : Endian) : {k m : Nat} →
   Instruction → Vector Register k → State → Vector Register m → State → Prop
 
-  -- addCU8 (a, b, carry) : (sum, carry'), state is not affected
-  | addCU8 {st : State} {a b : UInt8} {c : Bool} :
-    Tick e .addCU8
-      #v[⟨.b1, .unsigned, #v[.val a]⟩, ⟨.b1, .unsigned, #v[.val b]⟩,
-         ⟨.b1, .unsigned, #v[.val $ if c then 1 else 0]⟩] st
-      #v[⟨.b1, .unsigned, #v[.val $ .ofNat $ a.toNat + b.toNat + c.toNat]⟩,
-         ⟨.b1, .unsigned, #v[.val $ if 256 ≤ a.toNat + b.toNat + c.toNat then 1 else 0]⟩] st
+  -- add (a, b) : (sum, overflow), state is not affected
+  | add {st : State} {w : Width} {s : Sign} {r₁ r₂ sum overflow : Register}
+      (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (hws : sum.w = w) (hwo : overflow.w = w)
+      (hs₁ : r₁.s = s) (hs₂ : r₂.s = s) (hss : sum.s = s) (hso : overflow.s = s) :
+    Register.add r₁ r₂ hw₁ hw₂ hs₁ hs₂ = (sum, overflow) →
+    Tick e .add #v[r₁, r₂] st #v[sum, overflow] st
 
   -- alloc (size) : pointer, a fresh block filled with poison; zeroing it
   -- out is a separate memset
