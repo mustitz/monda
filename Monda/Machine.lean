@@ -129,7 +129,9 @@ structure Ty where
   deriving DecidableEq
 
 
-def Ty.ptr : Ty := ⟨.sz, .raw⟩
+abbrev Ty.ptr : Ty := ⟨.sz, .raw⟩
+
+abbrev Ty.u32 : Ty := ⟨.b4, .unsigned⟩
 
 
 structure Signature where
@@ -207,6 +209,12 @@ def Grains.toNat : {n : Nat} → Grains n → Option Nat
     | .poison  => none
     | .frag .. => none
     | .val b   => (Grains.toNat v.tail).map (fun r => b.toNat + 256 * r)
+
+
+/-- `r` is of type `t` and denotes the number `n`. -/
+
+def Register.Holds (r : Register) (t : Ty) (n : Nat) : Prop :=
+  r.ty = t ∧ r.grains.toNat = some n
 
 
 /-- Truthiness in `ite`: a set flag. Anything else is false. -/
@@ -556,55 +564,6 @@ def Instruction.signature : Instruction → Signature
   | .add => Signature.add
 
 
-structure Frame where
-  args : List Ty
-  rets : List Ty
-  auxs : List Ty
-
-
-def Frame.vars (fr : Frame) : List Ty := fr.args ++ fr.rets ++ fr.auxs
-
-
-structure Stmt (fr : Frame) where
-  instr  : Instruction
-  params : instr.signature.Params
-  ins    : List (Fin fr.vars.length)
-  outs   : List (Fin fr.vars.length)
-
-
-def Stmt.WF {fr : Frame} (s : Stmt fr) : Prop :=
-  s.instr.signature.guard s.params ∧
-  s.ins.map fr.vars.get = s.instr.signature.ins s.params ∧
-  s.outs.map fr.vars.get = s.instr.signature.outs s.params
-
-
-instance {fr : Frame} (s : Stmt fr) : Decidable s.WF :=
-  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
-
-
-structure Fn.Raw where
-  frame : Frame
-  body  : List (Stmt frame)
-
-
-def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.WF
-
-
-instance (f : Fn.Raw) : Decidable f.WF :=
-  inferInstanceAs (Decidable (∀ s ∈ f.body, s.WF))
-
-
-def Fn := { f : Fn.Raw // f.WF }
-
-
-syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
-
-macro_rules
-  | `(#inst $[ % $outs],* := $i:ident $p $[ % $ins]*) => do
-    let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
-    `(⟨$instr, $p, [$[⟨$ins, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩)
-
-
 /-- One step of the machine: an instruction takes `k` register values and
 state and gives `m` result registers and new state. A relation, not a
 function: `alloc` may return a pointer or null, both are valid runs. One
@@ -654,6 +613,102 @@ inductive Tick (e : Endian) : {k m : Nat} →
     Tick e .store
       #v[mkReg .sz .raw p, mkReg w f regGrains] st
       #v[] (setBlockAt st p (storeVal e p w regGrains block))
+
+
+structure Frame where
+  args : List Ty
+  rets : List Ty
+  auxs : List Ty
+
+
+def Frame.vars (fr : Frame) : List Ty := fr.args ++ fr.rets ++ fr.auxs
+
+
+structure Stmt (fr : Frame) where
+  instr  : Instruction
+  params : instr.signature.Params
+  ins    : List (Fin fr.vars.length)
+  outs   : List (Fin fr.vars.length)
+
+
+def Stmt.WF {fr : Frame} (s : Stmt fr) : Prop :=
+  s.instr.signature.guard s.params ∧
+  s.ins.map fr.vars.get = s.instr.signature.ins s.params ∧
+  s.outs.map fr.vars.get = s.instr.signature.outs s.params
+
+
+instance {fr : Frame} (s : Stmt fr) : Decidable s.WF :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
+
+def Frame.gather {fr : Frame} (regs : Vector Register fr.vars.length)
+  (ix : List (Fin fr.vars.length)) : Vector Register ix.length :=
+  Vector.ofFn fun i => regs[ix[i]]
+
+def Frame.scatter {fr : Frame} (regs : Vector Register fr.vars.length)
+  (ix : List (Fin fr.vars.length)) (vals : Vector Register ix.length)
+  : Vector Register fr.vars.length :=
+  (ix.zip vals.toList).foldl (fun r (j, v) => r.set j.val v j.isLt) regs
+
+inductive Frame.Run (e : Endian) {fr : Frame} :
+  List (Stmt fr) → Vector Register fr.vars.length → State →
+  Vector Register fr.vars.length → State → Prop
+
+  | nil {regs : Vector Register fr.vars.length} {st : State} :
+    Frame.Run e [] regs st regs st
+
+  | cons {s : Stmt fr} {body : List (Stmt fr)}
+      {regs regs' : Vector Register fr.vars.length} {st st₁ st' : State}
+      {outs : Vector Register s.outs.length} :
+    Tick e s.instr (Frame.gather regs s.ins) st outs st₁ →
+    Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st' →
+    Frame.Run e (s :: body) regs st regs' st'
+
+
+structure Fn.Raw where
+  frame : Frame
+  body  : List (Stmt frame)
+
+
+def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.WF
+
+
+instance (f : Fn.Raw) : Decidable f.WF :=
+  inferInstanceAs (Decidable (∀ s ∈ f.body, s.WF))
+
+
+def Fn := { f : Fn.Raw // f.WF }
+
+
+abbrev Fn.frame (f : Fn) : Frame := f.val.frame
+abbrev Fn.body (f : Fn) : List (Stmt f.frame) := f.val.body
+
+
+/-- Execution of a function body: `args` and `st` in, `rets` and `st'`
+out. A relation, like `Tick`. -/
+
+def Fn.Exec (e : Endian) (f : Fn)
+  (args : Vector Register f.frame.args.length) (st : State)
+  (rets : Vector Register f.frame.rets.length) (st' : State) : Prop :=
+  ∃ regs',
+    Frame.Run e f.body (Vector.ofFn enter) st regs' st' ∧
+    rets = Vector.ofFn (leave regs')
+where
+  enter (i : Fin f.frame.vars.length) : Register :=
+    if h : i.val < f.frame.args.length
+      then args[i.val]
+      else mkReg f.frame.vars[i].w f.frame.vars[i].f Poison.mk
+  leave (regs' : Vector Register f.frame.vars.length) (i : Fin f.frame.rets.length) : Register :=
+    regs'[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
+
+
+syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
+
+macro_rules
+  | `(#inst $[ % $outs],* := $i:ident $p $[ % $ins]*) => do
+    let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
+    `(⟨$instr, $p, [$[⟨$ins, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩)
+
 
 theorem Grains.toNat_cons
   {n : Nat} (b : UInt8) (xs : Grains n)
