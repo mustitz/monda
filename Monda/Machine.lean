@@ -68,7 +68,7 @@ inductive Grain
 /-- Width of a memory access. -/
 
 inductive Width
-  | b1 | b2 | b4 | b8
+  | b1 | b2 | b4 | b8 | sz
   deriving DecidableEq
 
 
@@ -79,27 +79,18 @@ def Width.size : Width → Nat
   | .b2 => 2
   | .b4 => 4
   | .b8 => 8
+  | .sz => ADDR_SIZE
 
 
-/-- Width whose `size` is `n`, if any. -/
-
-def Width.ofSize : Nat → Option Width
-  | 1 => some .b1
-  | 2 => some .b2
-  | 4 => some .b4
-  | 8 => some .b8
-  | _ => none
-
-
-/-- Width of an address: as many grains as `ADDR_BITS` needs. -/
-
-def ADDR_WIDTH : Width :=
-  (Width.ofSize ADDR_SIZE).get (by unfold ADDR_SIZE ADDR_BITS; decide)
-
-
-theorem ADDR_WIDTH_size : ADDR_WIDTH.size = ADDR_SIZE := by
-  unfold ADDR_WIDTH ADDR_SIZE ADDR_BITS
-  decide
+theorem Width.size_succ (w : Width) : ∃ k, w.size = k + 1 := by
+  cases w with
+  | b1 => exact ⟨0, rfl⟩
+  | b2 => exact ⟨1, rfl⟩
+  | b4 => exact ⟨3, rfl⟩
+  | b8 => exact ⟨7, rfl⟩
+  | sz =>
+      have h : 0 < ADDR_SIZE := by have := ADDR_BITS_ge8; unfold ADDR_SIZE; omega
+      exact Nat.exists_eq_succ_of_ne_zero (Nat.pos_iff_ne_zero.mp h)
 
 
 /-- Sign carried by a register, independent of its bytes. `store`
@@ -128,26 +119,26 @@ structure Register where
 
 /-- `n`'s `ADDR_SIZE` grains, least-significant first. -/
 
-def natToGrains (n : Nat) : Vector Grain ADDR_WIDTH.size :=
+def natToGrains (n : Nat) : Vector Grain Width.sz.size :=
   Vector.ofFn (fun i => .val (UInt8.ofNat (n / 256 ^ i.val)))
 
 
 /-- `p`'s `ADDR_SIZE` grains, as CompCert-style pointer fragments. -/
 
-def ptrToGrains (p : Pointer) : Vector Grain ADDR_WIDTH.size :=
-  Vector.ofFn (fun i => .frag p (i.cast ADDR_WIDTH_size))
+def ptrToGrains (p : Pointer) : Vector Grain Width.sz.size :=
+  Vector.ofFn (fun i => .frag p i)
 
 
 /-- The register of address width holding `n`. -/
 
 def Register.sz (n : BitVec ADDR_BITS) : Register :=
-  { w := ADDR_WIDTH, s := .unsigned, grains := natToGrains n.toNat }
+  { w := .sz, s := .unsigned, grains := natToGrains n.toNat }
 
 
 /-- The register of address width holding pointer `p`. -/
 
 def Register.ptr (p : Pointer) : Register :=
-  { w := ADDR_WIDTH, s := .unsigned, grains := ptrToGrains p }
+  { w := .sz, s := .unsigned, grains := ptrToGrains p }
 
 
 /-- Bytes to a number, least-significant byte first; `none` if any byte
@@ -176,6 +167,13 @@ def consGrains {n : Nat} (x : Grain) (xs : Vector Grain n) : Vector Grain (n+1) 
   ⟨#[x] ++ xs.toArray, by simp; omega⟩
 
 
+def zextGrain {n : Nat} (x : UInt8) (i : Fin n) : Grain :=
+  if i.val = 0 then .val x else .val 0
+
+
+def zeroGrains (n : Nat) : Vector Grain n := Vector.replicate n (.val 0)
+
+
 def addGrains
   {w : Width} (s : Sign) (g₁ g₂ : Vector Grain w.size)
 : Vector Grain w.size × Vector Grain w.size :=
@@ -185,7 +183,7 @@ def addGrains
     | .signed   => signedGo g₁ g₂ 0
   let ovfGrains : Vector Grain w.size :=
     if poisoned then Vector.replicate w.size .poison
-    else Vector.ofFn (fun i : Fin w.size => if i.val = 0 then .val (UInt8.ofNat ovf.val) else .val 0)
+    else Vector.ofFn (zextGrain (UInt8.ofNat ovf.val))
   (sumGrains, ovfGrains)
 where
   unsignedGo : {n : Nat} → Vector Grain n → Vector Grain n → Fin 2 → Vector Grain n × Fin 2 × Bool
@@ -542,6 +540,31 @@ theorem vecToNat_consGrains
   rw [Grain.vecToNat, hh, ht]
   rfl
 
+theorem vecToNat_zeroGrains (n : Nat) : Grain.vecToNat (zeroGrains n) = some 0 := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    have he : zeroGrains (n+1) = consGrains (Grain.val 0) (zeroGrains n) := by
+      ext i hi
+      simp [zeroGrains, consGrains, Array.getElem_append, Array.getElem_replicate]
+    rw [he, vecToNat_consGrains, ih]
+    rfl
+
+theorem vecToNat_zextGrain
+  (w : Width) (x : UInt8)
+: Grain.vecToNat (Vector.ofFn (zextGrain (n := w.size) x))
+  = some x.toNat := by
+  obtain ⟨k, hk⟩ := w.size_succ
+  generalize hn : w.size = n at hk ⊢
+  subst hk
+  clear hn
+  have he : Vector.ofFn (zextGrain (n := k+1) x)
+      = consGrains (Grain.val x) (zeroGrains k) := by
+    ext i hi
+    simp [consGrains, zextGrain, zeroGrains, Array.getElem_append, Array.getElem_replicate]
+  rw [he, vecToNat_consGrains, vecToNat_zeroGrains]
+  rfl
+
 theorem unsignedGo_sum
   {n : Nat} {g₁ g₂ : Vector Grain n} {c : Fin 2} {a b s : Nat}
   (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
@@ -563,7 +586,6 @@ theorem unsignedGo_sum
         simp [addGrains.unsignedGo, hx, hy, hc] at hs ⊢
         simp [vecToNat_consGrains] at hs
         obtain ⟨s₁, hs₁, rfl⟩ := hs
-        have := ih ha₁ hb₁ hs₁
         have hih := ih ha₁ hb₁ hs₁
         have := x.toNat_lt
         have := y.toNat_lt
@@ -579,15 +601,18 @@ theorem addGrains_unsigned
 : a + b = s + 256 ^ w.size * o := by
   simp only [addGrains] at hs ho
   split at ho
-  . cases w <;> cases ho
+  . obtain ⟨k, hk⟩ := w.size_succ
+    rw [hk] at ho
+    simp [Grain.vecToNat, Vector.head] at ho
   . have hsum := unsignedGo_sum h₁ h₂ hs
     generalize (addGrains.unsignedGo g₁ g₂ 0).2.fst = c at hsum ho
-    cases w <;> simp [Width.size, Grain.vecToNat, Vector.head, Vector.tail] at ho
-    all_goals
-      have := c.isLt
-      subst ho
-      simp [Width.size] at hsum ⊢
-      omega
+    rw [vecToNat_zextGrain] at ho
+    simp at ho
+    subst ho
+    have hlt := c.isLt
+    have hmod : (c:Nat) % 256 = c.val := by omega
+    rw [hmod]
+    omega
 
 theorem unsignedGo_some
   {n : Nat} {g₁ g₂ : Vector Grain n} {c : Fin 2} {a b : Nat}
@@ -604,11 +629,9 @@ theorem unsignedGo_some
     rename_i y
     obtain ⟨b₁, hb₁, rfl⟩ := h₂
     by_cases hc : 256 ≤ x.toNat + y.toNat + c.val
-    . simp [addGrains.unsignedGo, hx, hy, hc, vecToNat_consGrains]
-      obtain ⟨⟨s₁, hs₁⟩, hp⟩ := ih (c := 1) ha₁ hb₁
-      exact ⟨⟨_, s₁, hs₁, rfl⟩, hp⟩
-    . simp [addGrains.unsignedGo, hx, hy, hc, vecToNat_consGrains]
-      obtain ⟨⟨s₁, hs₁⟩, hp⟩ := ih (c := 0) ha₁ hb₁
+    all_goals
+      simp [addGrains.unsignedGo, hx, hy, hc, vecToNat_consGrains]
+      obtain ⟨⟨s₁, hs₁⟩, hp⟩ := ih ha₁ hb₁
       exact ⟨⟨_, s₁, hs₁, rfl⟩, hp⟩
 
 theorem addGrains_unsigned_some
@@ -622,9 +645,11 @@ theorem addGrains_unsigned_some
   refine ⟨s, (addGrains.unsignedGo g₁ g₂ 0).2.1.val, ?_, ?_⟩
   . simp only [addGrains]
     exact hs
-  . simp only [addGrains, hp]
+  . simp [addGrains, hp]
     generalize (addGrains.unsignedGo g₁ g₂ 0).2.fst = c
-    cases w <;> simp [Width.size, Grain.vecToNat, Vector.head, Vector.tail]
-    all_goals omega
+    rw [vecToNat_zextGrain]
+    have hlt := c.isLt
+    simp
+    omega
 
 end Monda
