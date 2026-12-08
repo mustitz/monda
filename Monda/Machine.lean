@@ -129,6 +129,25 @@ structure Ty where
   deriving DecidableEq
 
 
+def Ty.ptr : Ty := ⟨.sz, .raw⟩
+
+
+structure Signature where
+  Params : Type
+  guard  : Params → Prop
+  [guardDec : DecidablePred guard]
+  ins    : Params → List Ty
+  outs   : Params → List Ty
+
+attribute [instance] Signature.guardDec
+
+def Signature.add : Signature where
+  Params := Ty
+  guard  := fun t => t.f ≠ .raw
+  ins    := fun t => [t, t]
+  outs   := fun t => [t, t]
+
+
 /-- A register value: a machine word, its `grains` least significant
 first, regardless of `Endian` — `Endian` only governs the order
 `load`/`store` use between memory and a register. -/
@@ -512,10 +531,78 @@ def setBlockAt (st : State) (p : Pointer) (block : HeapBlock) : State :=
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load   : Width → Facet → Instruction  -- load w f (ptr) : value
-  | store  : Instruction           -- store (ptr, value)
-  | alloc  : Instruction           -- alloc (size) : pointer
-  | add    : Instruction           -- add (a, b) : (sum, overflow)
+  | load | store | alloc | add
+
+
+def Instruction.signature : Instruction → Signature
+  | .load => {
+      Params := Ty
+      guard  := fun _ => True
+      ins    := fun _ => [.ptr]
+      outs   := fun t => [t]
+    }
+  | .store => {
+      Params := Ty
+      guard  := fun _ => True
+      ins    := fun t => [.ptr, t]
+      outs   := fun _ => []
+    }
+  | .alloc => {
+      Params := Unit
+      guard  := fun _ => True
+      ins    := fun _ => [⟨.sz, .unsigned⟩]
+      outs   := fun _ => [.ptr]
+    }
+  | .add => Signature.add
+
+
+structure Frame where
+  args : List Ty
+  rets : List Ty
+  auxs : List Ty
+
+
+def Frame.vars (fr : Frame) : List Ty := fr.args ++ fr.rets ++ fr.auxs
+
+
+structure Stmt (fr : Frame) where
+  instr  : Instruction
+  params : instr.signature.Params
+  ins    : List (Fin fr.vars.length)
+  outs   : List (Fin fr.vars.length)
+
+
+def Stmt.WF {fr : Frame} (s : Stmt fr) : Prop :=
+  s.instr.signature.guard s.params ∧
+  s.ins.map fr.vars.get = s.instr.signature.ins s.params ∧
+  s.outs.map fr.vars.get = s.instr.signature.outs s.params
+
+
+instance {fr : Frame} (s : Stmt fr) : Decidable s.WF :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
+
+structure Fn.Raw where
+  frame : Frame
+  body  : List (Stmt frame)
+
+
+def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.WF
+
+
+instance (f : Fn.Raw) : Decidable f.WF :=
+  inferInstanceAs (Decidable (∀ s ∈ f.body, s.WF))
+
+
+def Fn := { f : Fn.Raw // f.WF }
+
+
+syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
+
+macro_rules
+  | `(#inst $[ % $outs],* := $i:ident $p $[ % $ins]*) => do
+    let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
+    `(⟨$instr, $p, [$[⟨$ins, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩)
 
 
 /-- One step of the machine: an instruction takes `k` register values and
@@ -553,7 +640,7 @@ inductive Tick (e : Endian) : {k m : Nat} →
     st.blockAt p block →
     inbound (p + w.size) block →
     aligned p w →
-    Tick e (.load w f)
+    Tick e .load
       #v[mkReg .sz .raw p] st
       #v[loadVal e p w f block] st
 
