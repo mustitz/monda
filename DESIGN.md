@@ -20,14 +20,14 @@ They have their own AST, semantics and primitives on top of MuVM.
   They are mutually recursive.
 - Variables are numbered: `Fin q`
 - A literal is a `Register`.
-  `Width` and `Sign` of a register are the value types of MuVM.
+  `Width` and `Facet` of a register are the value types of MuVM.
 - An ill-typed program cannot be constructed.
   Type checks are proof fields in constructors.
 
 ## Functions
 
 - `qin` input and `qout` output registers, the shape of an instruction
-- The signature fixes `Width` and `Sign` of all `q` locals.
+- The signature fixes `Width` and `Facet` of all `q` locals.
   Inputs go first, then outputs, then temporaries.
 - Inputs are filled by the caller; all other locals start as poison
 - The body runs; `ret` exits without a value.
@@ -36,7 +36,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 
 ## Machine
 
-- `Register`: `Width`, `Sign` and `Grains w.size`.
+- `Register`: `Width`, `Facet` and `Grains w.size`.
   Least significant byte first, independent of `Endian`.
 - `Grain`: a byte, poison, or a pointer fragment
 - `Pointer`: a `Provenance` (`null` or `heap b`) plus an offset Memory is numbered blocks.

@@ -108,11 +108,11 @@ theorem Width.size_succ (w : Width) : ∃ k, w.size = k + 1 := by
       exact Nat.exists_eq_succ_of_ne_zero (Nat.pos_iff_ne_zero.mp h)
 
 
-/-- Sign carried by a register, independent of its bytes. `store`
+/-- Facet carried by a register, independent of its bytes. `store`
 ignores it. -/
 
-inductive Sign
-  | unsigned | signed
+inductive Facet
+  | unsigned | signed | raw
   deriving DecidableEq
 
 
@@ -128,7 +128,7 @@ them to words and pointers. -/
 
 structure Register where
   w      : Width
-  s      : Sign
+  f      : Facet
   grains : Grains w.size
 
 
@@ -147,13 +147,13 @@ def Grains.ofPtr (p : Pointer) : Grains Width.sz.size :=
 /-- The register of address width holding `n`. -/
 
 def Register.sz (n : BitVec ADDR_BITS) : Register :=
-  { w := .sz, s := .unsigned, grains := Grains.ofNat n.toNat }
+  { w := .sz, f := .unsigned, grains := Grains.ofNat n.toNat }
 
 
 /-- The register of address width holding pointer `p`. -/
 
 def Register.ptr (p : Pointer) : Register :=
-  { w := .sz, s := .unsigned, grains := Grains.ofPtr p }
+  { w := .sz, f := .raw, grains := Grains.ofPtr p }
 
 
 /-- Bytes to a number, least-significant byte first; `none` if any byte
@@ -190,12 +190,13 @@ def Grains.zero (n : Nat) : Grains n := ⟨Vector.replicate n (.val 0)⟩
 
 
 def Grains.add
-  {w : Width} (s : Sign) (g₁ g₂ : Grains w.size)
+  {w : Width} (f : Facet) (g₁ g₂ : Grains w.size)
 : Grains w.size × Grains w.size :=
   let (sumGrains, ovf, poisoned) :=
-    match s with
+    match f with
     | .unsigned => unsignedGo g₁ g₂ 0
     | .signed   => signedGo g₁ g₂ 0
+    | .raw      => (Grains.poison w.size, 0, true)
   let ovfGrains : Grains w.size :=
     if poisoned then Grains.poison w.size
     else Grains.zext (UInt8.ofNat ovf.val)
@@ -232,13 +233,13 @@ where
 
 
 def Register.add
-  {w : Width} {s : Sign} (r₁ r₂ : Register)
-  (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (_ : r₁.s = s) (_ : r₂.s = s)
+  {w : Width} {f : Facet} (r₁ r₂ : Register)
+  (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (_ : r₁.f = f) (_ : r₂.f = f)
 : Register × Register :=
   let g₁ : Grains w.size := hw₁ ▸ r₁.grains
   let g₂ : Grains w.size := hw₂ ▸ r₂.grains
-  let (sumGrains, ovfGrains) := Grains.add s g₁ g₂
-  (⟨w, s, sumGrains⟩, ⟨w, s, ovfGrains⟩)
+  let (sumGrains, ovfGrains) := Grains.add f g₁ g₂
+  (⟨w, f, sumGrains⟩, ⟨w, f, ovfGrains⟩)
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -441,19 +442,19 @@ inductive Endian
   deriving DecidableEq
 
 
-/-- The register of width `w` and sign `s` built from the `w.size`
+/-- The register of width `w` and facet `f` built from the `w.size`
 grains at `p` in `block`. Grains past the end default to `poison`,
 unreachable once `inbound`/`aligned` hold. `little` reads memory in
 register order, `big` reverses it. -/
 
-def loadVal (e : Endian) (p : Pointer) (w : Width) (s : Sign) (block : HeapBlock) : Register :=
+def loadVal (e : Endian) (p : Pointer) (w : Width) (f : Facet) (block : HeapBlock) : Register :=
   let memGrains : Grains w.size :=
     ⟨Vector.ofFn (fun j : Fin w.size => block.grains.getD (p.offset + j.val) .poison)⟩
   let regGrains : Grains w.size :=
     match e with
     | .little => memGrains
     | .big    => memGrains.reverse
-  ⟨w, s, regGrains⟩
+  ⟨w, f, regGrains⟩
 
 
 /-- `block` with its `w.size` grains at `p.offset` replaced by `regGrains`,
@@ -489,7 +490,7 @@ def setBlockAt (st : State) (p : Pointer) (block : HeapBlock) : State :=
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load   : Width → Sign → Instruction  -- load w s (ptr) : value
+  | load   : Width → Facet → Instruction  -- load w f (ptr) : value
   | store  : Instruction           -- store (ptr, value)
   | alloc  : Instruction           -- alloc (size) : pointer
   | add    : Instruction           -- add (a, b) : (sum, overflow)
@@ -505,10 +506,11 @@ inductive Tick (e : Endian) : {k m : Nat} →
   Instruction → Vector Register k → State → Vector Register m → State → Prop
 
   -- add (a, b) : (sum, overflow), state is not affected
-  | add {st : State} {w : Width} {s : Sign} {r₁ r₂ sum overflow : Register}
+  | add {st : State} {w : Width} {f : Facet} {r₁ r₂ sum overflow : Register}
       (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (hws : sum.w = w) (hwo : overflow.w = w)
-      (hs₁ : r₁.s = s) (hs₂ : r₂.s = s) (hss : sum.s = s) (hso : overflow.s = s) :
-    Register.add r₁ r₂ hw₁ hw₂ hs₁ hs₂ = (sum, overflow) →
+      (hf₁ : r₁.f = f) (hf₂ : r₂.f = f) (hfs : sum.f = f) (hfo : overflow.f = f)
+      (hr : f ≠ .raw) :
+    Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, overflow) →
     Tick e .add #v[r₁, r₂] st #v[sum, overflow] st
 
   -- alloc (size) : pointer, a fresh block filled with poison; zeroing it
@@ -523,25 +525,25 @@ inductive Tick (e : Endian) : {k m : Nat} →
     n ≠ 0 →
     Tick e .alloc #v[.sz n] st #v[.ptr ⟨.null, 0⟩] st
 
-  -- load w s (ptr) : value, w.size grains starting at ptr, poison copied
+  -- load w f (ptr) : value, w.size grains starting at ptr, poison copied
   -- as is; state is not affected
-  | load {st : State} {p : Pointer} {w : Width} {s : Sign} {block : HeapBlock} :
+  | load {st : State} {p : Pointer} {w : Width} {f : Facet} {block : HeapBlock} :
     st.blockAt p block →
     inbound (p + w.size) block →
     aligned p w →
-    Tick e (.load w s)
+    Tick e (.load w f)
       #v[.ptr p] st
-      #v[loadVal e p w s block] st
+      #v[loadVal e p w f block] st
 
   -- store (ptr, value) : (), w.size grains at ptr replaced, poison
   -- written as is
-  | store {st : State} {p : Pointer} {w : Width} {s : Sign}
+  | store {st : State} {p : Pointer} {w : Width} {f : Facet}
       {regGrains : Grains w.size} {block : HeapBlock} :
     st.blockAt p block →
     inbound (p + w.size) block →
     aligned p w →
     Tick e .store
-      #v[.ptr p, ⟨w, s, regGrains⟩] st
+      #v[.ptr p, ⟨w, f, regGrains⟩] st
       #v[] (setBlockAt st p (storeVal e p w regGrains block))
 
 theorem Grains.toNat_cons
