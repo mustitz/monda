@@ -65,6 +65,21 @@ inductive Grain
   | frag (p : Pointer) (i : Fin ADDR_SIZE)
 
 
+/-- `n` grains, in a register or in memory. -/
+
+@[ext] structure Grains (n : Nat) where
+  data : Vector Grain n
+
+
+def Grains.tail {n : Nat} (g : Grains (n+1)) : Grains n := ⟨g.data.tail⟩
+
+
+def Grains.reverse {n : Nat} (g : Grains n) : Grains n := ⟨g.data.reverse⟩
+
+
+def Grains.poison (n : Nat) : Grains n := ⟨Vector.replicate n .poison⟩
+
+
 /-- Width of a memory access. -/
 
 inductive Width
@@ -114,93 +129,93 @@ them to words and pointers. -/
 structure Register where
   w      : Width
   s      : Sign
-  grains : Vector Grain w.size
+  grains : Grains w.size
 
 
 /-- `n`'s `ADDR_SIZE` grains, least-significant first. -/
 
-def natToGrains (n : Nat) : Vector Grain Width.sz.size :=
-  Vector.ofFn (fun i => .val (UInt8.ofNat (n / 256 ^ i.val)))
+def Grains.ofNat (n : Nat) : Grains Width.sz.size :=
+  ⟨Vector.ofFn (fun i => .val (UInt8.ofNat (n / 256 ^ i.val)))⟩
 
 
 /-- `p`'s `ADDR_SIZE` grains, as CompCert-style pointer fragments. -/
 
-def ptrToGrains (p : Pointer) : Vector Grain Width.sz.size :=
-  Vector.ofFn (fun i => .frag p i)
+def Grains.ofPtr (p : Pointer) : Grains Width.sz.size :=
+  ⟨Vector.ofFn (fun i => .frag p i)⟩
 
 
 /-- The register of address width holding `n`. -/
 
 def Register.sz (n : BitVec ADDR_BITS) : Register :=
-  { w := .sz, s := .unsigned, grains := natToGrains n.toNat }
+  { w := .sz, s := .unsigned, grains := Grains.ofNat n.toNat }
 
 
 /-- The register of address width holding pointer `p`. -/
 
 def Register.ptr (p : Pointer) : Register :=
-  { w := .sz, s := .unsigned, grains := ptrToGrains p }
+  { w := .sz, s := .unsigned, grains := Grains.ofPtr p }
 
 
 /-- Bytes to a number, least-significant byte first; `none` if any byte
-is poison. -/
+is poison or a pointer fragment. -/
 
-def Grain.vecToNat : {n : Nat} → Vector Grain n → Option Nat
+def Grains.toNat : {n : Nat} → Grains n → Option Nat
   | 0,     _ => some 0
   | _ + 1, v =>
-    match v.head with
+    match v.data.head with
     | .poison  => none
     | .frag .. => none
-    | .val b   => (Grain.vecToNat v.tail).map (fun r => b.toNat + 256 * r)
+    | .val b   => (Grains.toNat v.tail).map (fun r => b.toNat + 256 * r)
 
 
 /-- Truthiness in `ite`: a set flag. Anything else is false. -/
 
 def Register.truthy : Register → Bool
   | ⟨.b1, _, g⟩ =>
-    match Grain.vecToNat g with
+    match Grains.toNat g with
     | some n => n != 0
     | none   => false
   | _ => false
 
 
-def consGrains {n : Nat} (x : Grain) (xs : Vector Grain n) : Vector Grain (n+1) :=
-  ⟨#[x] ++ xs.toArray, by simp; omega⟩
+def Grains.cons {n : Nat} (x : Grain) (xs : Grains n) : Grains (n+1) :=
+  ⟨⟨#[x] ++ xs.data.toArray, by simp; omega⟩⟩
 
 
-def zextGrain {n : Nat} (x : UInt8) (i : Fin n) : Grain :=
-  if i.val = 0 then .val x else .val 0
+def Grains.zext {n : Nat} (x : UInt8) : Grains n :=
+  ⟨Vector.ofFn (fun i => if i.val = 0 then .val x else .val 0)⟩
 
 
-def zeroGrains (n : Nat) : Vector Grain n := Vector.replicate n (.val 0)
+def Grains.zero (n : Nat) : Grains n := ⟨Vector.replicate n (.val 0)⟩
 
 
-def addGrains
-  {w : Width} (s : Sign) (g₁ g₂ : Vector Grain w.size)
-: Vector Grain w.size × Vector Grain w.size :=
+def Grains.add
+  {w : Width} (s : Sign) (g₁ g₂ : Grains w.size)
+: Grains w.size × Grains w.size :=
   let (sumGrains, ovf, poisoned) :=
     match s with
     | .unsigned => unsignedGo g₁ g₂ 0
     | .signed   => signedGo g₁ g₂ 0
-  let ovfGrains : Vector Grain w.size :=
-    if poisoned then Vector.replicate w.size .poison
-    else Vector.ofFn (zextGrain (UInt8.ofNat ovf.val))
+  let ovfGrains : Grains w.size :=
+    if poisoned then Grains.poison w.size
+    else Grains.zext (UInt8.ofNat ovf.val)
   (sumGrains, ovfGrains)
 where
-  unsignedGo : {n : Nat} → Vector Grain n → Vector Grain n → Fin 2 → Vector Grain n × Fin 2 × Bool
-    | 0,     _,  _,  carry => (#v[], carry, false)
+  unsignedGo : {n : Nat} → Grains n → Grains n → Fin 2 → Grains n × Fin 2 × Bool
+    | 0,     _,  _,  carry => (⟨#v[]⟩, carry, false)
     | n+1,   g₁, g₂, carry =>
-      match g₁.head, g₂.head with
+      match g₁.data.head, g₂.data.head with
       | .val a, .val b =>
         let total := a.toNat + b.toNat + carry.val
         let (byte, carry') : UInt8 × Fin 2 :=
           if total ≥ 256 then (UInt8.ofNat (total - 256), 1) else (UInt8.ofNat total, 0)
         let (rest, carryOut, poisoned) := unsignedGo g₁.tail g₂.tail carry'
-        (consGrains (.val byte) rest, carryOut, poisoned)
-      | _, _ => (Vector.replicate (n+1) .poison, carry, true)
-  signedGo : {n : Nat} → Vector Grain n → Vector Grain n → Fin 2 → Vector Grain n × Fin 2 × Bool
-    | 0,     _,  _,  carry => (#v[], carry, false)
+        (Grains.cons (.val byte) rest, carryOut, poisoned)
+      | _, _ => (Grains.poison (n+1), carry, true)
+  signedGo : {n : Nat} → Grains n → Grains n → Fin 2 → Grains n × Fin 2 × Bool
+    | 0,     _,  _,  carry => (⟨#v[]⟩, carry, false)
     | n+1,   g₁, g₂, carry =>
-      match g₁.head, g₂.head with
+      match g₁.data.head, g₂.data.head with
       | .val a, .val b =>
         let total := a.toNat + b.toNat + carry.val
         let (byte, carry') : UInt8 × Fin 2 :=
@@ -209,20 +224,20 @@ where
         | 0 =>
           let signBit (x : UInt8) : Bool := 128 ≤ x.toNat
           let ovf : Fin 2 := if signBit a == signBit b && signBit a != signBit byte then 1 else 0
-          (consGrains (.val byte) #v[], ovf, false)
+          (Grains.cons (.val byte) ⟨#v[]⟩, ovf, false)
         | _ + 1 =>
           let (rest, ovf, poisoned) := signedGo g₁.tail g₂.tail carry'
-          (consGrains (.val byte) rest, ovf, poisoned)
-      | _, _ => (Vector.replicate (n+1) .poison, carry, true)
+          (Grains.cons (.val byte) rest, ovf, poisoned)
+      | _, _ => (Grains.poison (n+1), carry, true)
 
 
 def Register.add
   {w : Width} {s : Sign} (r₁ r₂ : Register)
   (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (_ : r₁.s = s) (_ : r₂.s = s)
 : Register × Register :=
-  let g₁ : Vector Grain w.size := hw₁ ▸ r₁.grains
-  let g₂ : Vector Grain w.size := hw₂ ▸ r₂.grains
-  let (sumGrains, ovfGrains) := addGrains s g₁ g₂
+  let g₁ : Grains w.size := hw₁ ▸ r₁.grains
+  let g₂ : Grains w.size := hw₂ ▸ r₂.grains
+  let (sumGrains, ovfGrains) := Grains.add s g₁ g₂
   (⟨w, s, sumGrains⟩, ⟨w, s, ovfGrains⟩)
 
 
@@ -432,9 +447,9 @@ unreachable once `inbound`/`aligned` hold. `little` reads memory in
 register order, `big` reverses it. -/
 
 def loadVal (e : Endian) (p : Pointer) (w : Width) (s : Sign) (block : HeapBlock) : Register :=
-  let memGrains : Vector Grain w.size :=
-    Vector.ofFn (fun j : Fin w.size => block.grains.getD (p.offset + j.val) .poison)
-  let regGrains : Vector Grain w.size :=
+  let memGrains : Grains w.size :=
+    ⟨Vector.ofFn (fun j : Fin w.size => block.grains.getD (p.offset + j.val) .poison)⟩
+  let regGrains : Grains w.size :=
     match e with
     | .little => memGrains
     | .big    => memGrains.reverse
@@ -447,16 +462,16 @@ reverses it first. -/
 
 def storeVal
   (e : Endian) (p : Pointer) (w : Width)
-  (regGrains : Vector Grain w.size) (block : HeapBlock)
+  (regGrains : Grains w.size) (block : HeapBlock)
 : HeapBlock :=
-  let memGrains : Vector Grain w.size :=
+  let memGrains : Grains w.size :=
     match e with
     | .little => regGrains
     | .big    => regGrains.reverse
   let grains' : Array Grain :=
     Array.ofFn (fun i : Fin block.grains.size =>
       if h : p.offset ≤ i.val ∧ i.val < p.offset + w.size then
-        memGrains[i.val - p.offset]'(by omega)
+        memGrains.data[i.val - p.offset]'(by omega)
       else
         block.grains[i])
   ⟨grains'⟩
@@ -521,7 +536,7 @@ inductive Tick (e : Endian) : {k m : Nat} →
   -- store (ptr, value) : (), w.size grains at ptr replaced, poison
   -- written as is
   | store {st : State} {p : Pointer} {w : Width} {s : Sign}
-      {regGrains : Vector Grain w.size} {block : HeapBlock} :
+      {regGrains : Grains w.size} {block : HeapBlock} :
     st.blockAt p block →
     inbound (p + w.size) block →
     aligned p w →
@@ -529,84 +544,84 @@ inductive Tick (e : Endian) : {k m : Nat} →
       #v[.ptr p, ⟨w, s, regGrains⟩] st
       #v[] (setBlockAt st p (storeVal e p w regGrains block))
 
-theorem vecToNat_consGrains
-  {n : Nat} (b : UInt8) (xs : Vector Grain n)
-: Grain.vecToNat (consGrains (.val b) xs) = (Grain.vecToNat xs).map (fun r => b.toNat + 256 * r) := by
-  have hh : (consGrains (.val b) xs).head = .val b := by simp [consGrains, Vector.head]
-  have ht : (consGrains (.val b) xs).tail = xs := by
+theorem Grains.toNat_cons
+  {n : Nat} (b : UInt8) (xs : Grains n)
+: Grains.toNat (Grains.cons (.val b) xs) = (Grains.toNat xs).map (fun r => b.toNat + 256 * r) := by
+  have hh : (Grains.cons (.val b) xs).data.head = .val b := by simp [Grains.cons, Vector.head]
+  have ht : (Grains.cons (.val b) xs).tail = xs := by
     ext i hi
-    simp [consGrains]
-    rfl
-  rw [Grain.vecToNat, hh, ht]
-  rfl
+    simp [Grains.tail, Grains.cons]
+  rw [Grains.toNat, hh, ht]
 
-theorem vecToNat_zeroGrains (n : Nat) : Grain.vecToNat (zeroGrains n) = some 0 := by
+theorem Grains.toNat_zero (n : Nat) : Grains.toNat (Grains.zero n) = some 0 := by
   induction n with
   | zero => rfl
   | succ n ih =>
-    have he : zeroGrains (n+1) = consGrains (Grain.val 0) (zeroGrains n) := by
+    have he : Grains.zero (n+1) = Grains.cons (Grain.val 0) (Grains.zero n) := by
+      simp only [Grains.zero, Grains.cons, Grains.mk.injEq]
       ext i hi
-      simp [zeroGrains, consGrains, Array.getElem_append, Array.getElem_replicate]
-    rw [he, vecToNat_consGrains, ih]
+      simp [Array.getElem_append, Array.getElem_replicate]
+    rw [he, Grains.toNat_cons, ih]
     rfl
 
-theorem vecToNat_zextGrain
+theorem Grains.toNat_zext
   (w : Width) (x : UInt8)
-: Grain.vecToNat (Vector.ofFn (zextGrain (n := w.size) x))
+: Grains.toNat (Grains.zext (n := w.size) x)
   = some x.toNat := by
   obtain ⟨k, hk⟩ := w.size_succ
   generalize hn : w.size = n at hk ⊢
   subst hk
   clear hn
-  have he : Vector.ofFn (zextGrain (n := k+1) x)
-      = consGrains (Grain.val x) (zeroGrains k) := by
+  have he : Grains.zext (n := k+1) x
+      = Grains.cons (Grain.val x) (Grains.zero k) := by
+    simp only [Grains.zext, Grains.cons, Grains.zero, Grains.mk.injEq]
     ext i hi
-    simp [consGrains, zextGrain, zeroGrains, Array.getElem_append, Array.getElem_replicate]
-  rw [he, vecToNat_consGrains, vecToNat_zeroGrains]
+    simp [Array.getElem_append, Array.getElem_replicate]
+  rw [he, Grains.toNat_cons, Grains.toNat_zero]
   rfl
 
-theorem unsignedGo_sum
-  {n : Nat} {g₁ g₂ : Vector Grain n} {c : Fin 2} {a b s : Nat}
-  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
-  (hs : Grain.vecToNat (addGrains.unsignedGo g₁ g₂ c).1 = some s)
-: a + b + c.val = s + 256 ^ n * (addGrains.unsignedGo g₁ g₂ c).2.1.val := by
+theorem Grains.add.unsignedGo_sum
+  {n : Nat} {g₁ g₂ : Grains n} {c : Fin 2} {a b s : Nat}
+  (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
+  (hs : Grains.toNat (Grains.add.unsignedGo g₁ g₂ c).1 = some s)
+: a + b + c.val = s + 256 ^ n * (Grains.add.unsignedGo g₁ g₂ c).2.1.val := by
   induction n generalizing c a b s with
   | zero =>
-      simp [Grain.vecToNat, addGrains.unsignedGo] at h₁ h₂ hs ⊢
+      simp [Grains.toNat, Grains.add.unsignedGo] at h₁ h₂ hs ⊢
       omega
   | succ n ih =>
-      cases hx : g₁.head <;> simp [Grain.vecToNat, hx] at h₁
+      cases hx : g₁.data.head <;> simp [Grains.toNat, hx] at h₁
       rename_i x
       obtain ⟨a₁, ha₁, rfl⟩ := h₁
-      cases hy : g₂.head <;> simp [Grain.vecToNat, hy] at h₂
+      cases hy : g₂.data.head <;> simp [Grains.toNat, hy] at h₂
       rename_i y
       obtain ⟨b₁, hb₁, rfl⟩ := h₂
       by_cases hc : 256 ≤ x.toNat + y.toNat + c.val
       all_goals
-        simp [addGrains.unsignedGo, hx, hy, hc] at hs ⊢
-        simp [vecToNat_consGrains] at hs
+        simp [Grains.add.unsignedGo, hx, hy, hc] at hs ⊢
+        simp [Grains.toNat_cons] at hs
         obtain ⟨s₁, hs₁, rfl⟩ := hs
         have hih := ih ha₁ hb₁ hs₁
         have := x.toNat_lt
         have := y.toNat_lt
-        generalize (addGrains.unsignedGo _ _ _).2.fst = k at hih ⊢
+        generalize (Grains.add.unsignedGo _ _ _).2.fst = k at hih ⊢
         rw [Nat.pow_succ, Nat.mul_right_comm]
         omega
 
-theorem addGrains_unsigned
-  {w : Width} {g₁ g₂ : Vector Grain w.size} {a b s o : Nat}
-  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
-  (hs : Grain.vecToNat (addGrains .unsigned g₁ g₂).1 = some s)
-  (ho : Grain.vecToNat (addGrains .unsigned g₁ g₂).2 = some o)
+theorem Grains.add_unsigned
+  {w : Width} {g₁ g₂ : Grains w.size} {a b s o : Nat}
+  (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
+  (hs : Grains.toNat (Grains.add .unsigned g₁ g₂).1 = some s)
+  (ho : Grains.toNat (Grains.add .unsigned g₁ g₂).2 = some o)
 : a + b = s + 256 ^ w.size * o := by
-  simp only [addGrains] at hs ho
+  simp only [Grains.add] at hs ho
   split at ho
   . obtain ⟨k, hk⟩ := w.size_succ
     rw [hk] at ho
-    simp [Grain.vecToNat, Vector.head] at ho
-  . have hsum := unsignedGo_sum h₁ h₂ hs
-    generalize (addGrains.unsignedGo g₁ g₂ 0).2.fst = c at hsum ho
-    rw [vecToNat_zextGrain] at ho
+    simp [Grains.toNat, Grains.poison, Vector.head] at ho
+  . have hsum := Grains.add.unsignedGo_sum h₁ h₂ hs
+    generalize (Grains.add.unsignedGo g₁ g₂ 0).2.fst = c at hsum ho
+    rw [Grains.toNat_zext] at ho
     simp at ho
     subst ho
     have hlt := c.isLt
@@ -614,40 +629,40 @@ theorem addGrains_unsigned
     rw [hmod]
     omega
 
-theorem unsignedGo_some
-  {n : Nat} {g₁ g₂ : Vector Grain n} {c : Fin 2} {a b : Nat}
-  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
-: (∃ s, Grain.vecToNat (addGrains.unsignedGo g₁ g₂ c).1 = some s) ∧
-  (addGrains.unsignedGo g₁ g₂ c).2.2 = false := by
+theorem Grains.add.unsignedGo_some
+  {n : Nat} {g₁ g₂ : Grains n} {c : Fin 2} {a b : Nat}
+  (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
+: (∃ s, Grains.toNat (Grains.add.unsignedGo g₁ g₂ c).1 = some s) ∧
+  (Grains.add.unsignedGo g₁ g₂ c).2.2 = false := by
   induction n generalizing c a b with
-  | zero => simp [addGrains.unsignedGo, Grain.vecToNat]
+  | zero => simp [Grains.add.unsignedGo, Grains.toNat]
   | succ n ih =>
-    cases hx : g₁.head <;> simp [Grain.vecToNat, hx] at h₁
+    cases hx : g₁.data.head <;> simp [Grains.toNat, hx] at h₁
     rename_i x
     obtain ⟨a₁, ha₁, rfl⟩ := h₁
-    cases hy : g₂.head <;> simp [Grain.vecToNat, hy] at h₂
+    cases hy : g₂.data.head <;> simp [Grains.toNat, hy] at h₂
     rename_i y
     obtain ⟨b₁, hb₁, rfl⟩ := h₂
     by_cases hc : 256 ≤ x.toNat + y.toNat + c.val
     all_goals
-      simp [addGrains.unsignedGo, hx, hy, hc, vecToNat_consGrains]
+      simp [Grains.add.unsignedGo, hx, hy, hc, Grains.toNat_cons]
       obtain ⟨⟨s₁, hs₁⟩, hp⟩ := ih ha₁ hb₁
       exact ⟨⟨_, s₁, hs₁, rfl⟩, hp⟩
 
-theorem addGrains_unsigned_some
-  {w : Width} {g₁ g₂ : Vector Grain w.size} {a b : Nat}
-  (h₁ : Grain.vecToNat g₁ = some a) (h₂ : Grain.vecToNat g₂ = some b)
+theorem Grains.add_unsigned_some
+  {w : Width} {g₁ g₂ : Grains w.size} {a b : Nat}
+  (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
 : ∃ s o,
-    Grain.vecToNat (addGrains .unsigned g₁ g₂).1 = some s ∧
-    Grain.vecToNat (addGrains .unsigned g₁ g₂).2 = some o
+    Grains.toNat (Grains.add .unsigned g₁ g₂).1 = some s ∧
+    Grains.toNat (Grains.add .unsigned g₁ g₂).2 = some o
 := by
-  obtain ⟨⟨s, hs⟩, hp⟩ := unsignedGo_some (c := 0) h₁ h₂
-  refine ⟨s, (addGrains.unsignedGo g₁ g₂ 0).2.1.val, ?_, ?_⟩
-  . simp only [addGrains]
+  obtain ⟨⟨s, hs⟩, hp⟩ := Grains.add.unsignedGo_some (c := 0) h₁ h₂
+  refine ⟨s, (Grains.add.unsignedGo g₁ g₂ 0).2.1.val, ?_, ?_⟩
+  . simp only [Grains.add]
     exact hs
-  . simp [addGrains, hp]
-    generalize (addGrains.unsignedGo g₁ g₂ 0).2.fst = c
-    rw [vecToNat_zextGrain]
+  . simp [Grains.add, hp]
+    generalize (Grains.add.unsignedGo g₁ g₂ 0).2.fst = c
+    rw [Grains.toNat_zext]
     have hlt := c.isLt
     simp
     omega

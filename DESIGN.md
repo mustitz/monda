@@ -36,7 +36,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 
 ## Machine
 
-- `Register`: `Width`, `Sign` and `Vector Grain w.size`.
+- `Register`: `Width`, `Sign` and `Grains w.size`.
   Least significant byte first, independent of `Endian`.
 - `Grain`: a byte, poison, or a pointer fragment
 - `Pointer`: a `Provenance` (`null` or `heap b`) plus an offset Memory is numbered blocks.
