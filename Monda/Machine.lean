@@ -50,6 +50,11 @@ structure Pointer where
   offset     : Nat
 
 
+/-- The null pointer. -/
+
+def Pointer.null : Pointer := ⟨.null, 0⟩
+
+
 /-- Shift a pointer forward by `d` grains; only the offset moves. -/
 
 instance : HAdd Pointer Nat Pointer where
@@ -116,20 +121,21 @@ inductive Facet
   deriving DecidableEq
 
 
+/-- The type of a machine value: a width and a facet. -/
+
+structure Ty where
+  w : Width
+  f : Facet
+  deriving DecidableEq
+
+
 /-- A register value: a machine word, its `grains` least significant
 first, regardless of `Endian` — `Endian` only governs the order
-`load`/`store` use between memory and a register. Each grain may
-independently be poison or a pointer fragment. Unsigned and signed registers of the same width
-carry the same bytes and differ only in how a register is interpreted, not
-in representation. A flag (carry, comparison) is a plain `b1` register
-holding `0`/`1`; `sz`/`ptr` build the address-width register for a size or
-a pointer. Language values are not machine values: the frontend lowers
-them to words and pointers. -/
+`load`/`store` use between memory and a register. -/
 
 structure Register where
-  w      : Width
-  f      : Facet
-  grains : Grains w.size
+  ty     : Ty
+  grains : Grains ty.w.size
 
 
 /-- `n`'s `ADDR_SIZE` grains, least-significant first. -/
@@ -144,16 +150,32 @@ def Grains.ofPtr (p : Pointer) : Grains Width.sz.size :=
   ⟨Vector.ofFn (fun i => .frag p i)⟩
 
 
-/-- The register of address width holding `n`. -/
+/-- Dispatches `mkReg`'s payload: how `α` denotes the `w.size` grains of
+a register. -/
 
-def Register.sz (n : BitVec ADDR_BITS) : Register :=
-  { w := .sz, f := .unsigned, grains := Grains.ofNat n.toNat }
+class ToGrains (w : Width) (α : Type) where
+  toGrains : α → Grains w.size
+
+instance : ToGrains .sz Nat     := ⟨Grains.ofNat⟩
+instance : ToGrains .sz Pointer := ⟨Grains.ofPtr⟩
+instance (w : Width) : ToGrains w (Grains w.size) := ⟨id⟩
 
 
-/-- The register of address width holding pointer `p`. -/
+/-- All grains poison, regardless of width; a `ToGrains` payload for
+`mkReg`. -/
 
-def Register.ptr (p : Pointer) : Register :=
-  { w := .sz, f := .raw, grains := Grains.ofPtr p }
+structure Poison where
+
+
+instance (w : Width) : ToGrains w Poison := ⟨fun _ => Grains.poison w.size⟩
+
+
+/-- The register of width `w` and facet `f`, built from `v` via
+`ToGrains` — a raw `Grains w.size`, a `Nat`/`Pointer` at `w = .sz`, or
+`Poison.mk` for an all-poison register. -/
+
+def mkReg (w : Width) (f : Facet) {α : Type} [ToGrains w α] (v : α) : Register :=
+  ⟨⟨w, f⟩, ToGrains.toGrains v⟩
 
 
 /-- Bytes to a number, least-significant byte first; `none` if any byte
@@ -171,7 +193,7 @@ def Grains.toNat : {n : Nat} → Grains n → Option Nat
 /-- Truthiness in `ite`: a set flag. Anything else is false. -/
 
 def Register.truthy : Register → Bool
-  | ⟨.b1, _, g⟩ =>
+  | ⟨⟨.b1, _⟩, g⟩ =>
     match Grains.toNat g with
     | some n => n != 0
     | none   => false
@@ -234,12 +256,12 @@ where
 
 def Register.add
   {w : Width} {f : Facet} (r₁ r₂ : Register)
-  (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (_ : r₁.f = f) (_ : r₂.f = f)
+  (hw₁ : r₁.ty.w = w) (hw₂ : r₂.ty.w = w) (_ : r₁.ty.f = f) (_ : r₂.ty.f = f)
 : Register × Register :=
   let g₁ : Grains w.size := hw₁ ▸ r₁.grains
   let g₂ : Grains w.size := hw₂ ▸ r₂.grains
   let (sumGrains, ovfGrains) := Grains.add f g₁ g₂
-  (⟨w, f, sumGrains⟩, ⟨w, f, ovfGrains⟩)
+  (mkReg w f sumGrains, mkReg w f ovfGrains)
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -454,7 +476,7 @@ def loadVal (e : Endian) (p : Pointer) (w : Width) (f : Facet) (block : HeapBloc
     match e with
     | .little => memGrains
     | .big    => memGrains.reverse
-  ⟨w, f, regGrains⟩
+  mkReg w f regGrains
 
 
 /-- `block` with its `w.size` grains at `p.offset` replaced by `regGrains`,
@@ -507,8 +529,8 @@ inductive Tick (e : Endian) : {k m : Nat} →
 
   -- add (a, b) : (sum, overflow), state is not affected
   | add {st : State} {w : Width} {f : Facet} {r₁ r₂ sum overflow : Register}
-      (hw₁ : r₁.w = w) (hw₂ : r₂.w = w) (hws : sum.w = w) (hwo : overflow.w = w)
-      (hf₁ : r₁.f = f) (hf₂ : r₂.f = f) (hfs : sum.f = f) (hfo : overflow.f = f)
+      (hw₁ : r₁.ty.w = w) (hw₂ : r₂.ty.w = w) (hws : sum.ty.w = w) (hwo : overflow.ty.w = w)
+      (hf₁ : r₁.ty.f = f) (hf₂ : r₂.ty.f = f) (hfs : sum.ty.f = f) (hfo : overflow.ty.f = f)
       (hr : f ≠ .raw) :
     Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, overflow) →
     Tick e .add #v[r₁, r₂] st #v[sum, overflow] st
@@ -517,13 +539,13 @@ inductive Tick (e : Endian) : {k m : Nat} →
   -- out is a separate memset
   | allocOk {st : State} {n : BitVec ADDR_BITS} :
     Tick e .alloc
-      #v[.sz n] st
-      #v[.ptr ⟨.heap (st.alloc n.toNat).2, 0⟩] (st.alloc n.toNat).1
+      #v[mkReg .sz .unsigned n.toNat] st
+      #v[mkReg .sz .raw (⟨.heap (st.alloc n.toNat).2, 0⟩ : Pointer)] (st.alloc n.toNat).1
 
   -- alloc (size) : null, out of memory, size=0 never fails
   | allocNull {st : State} {n : BitVec ADDR_BITS} :
     n ≠ 0 →
-    Tick e .alloc #v[.sz n] st #v[.ptr ⟨.null, 0⟩] st
+    Tick e .alloc #v[mkReg .sz .unsigned n.toNat] st #v[mkReg .sz .raw Pointer.null] st
 
   -- load w f (ptr) : value, w.size grains starting at ptr, poison copied
   -- as is; state is not affected
@@ -532,7 +554,7 @@ inductive Tick (e : Endian) : {k m : Nat} →
     inbound (p + w.size) block →
     aligned p w →
     Tick e (.load w f)
-      #v[.ptr p] st
+      #v[mkReg .sz .raw p] st
       #v[loadVal e p w f block] st
 
   -- store (ptr, value) : (), w.size grains at ptr replaced, poison
@@ -543,7 +565,7 @@ inductive Tick (e : Endian) : {k m : Nat} →
     inbound (p + w.size) block →
     aligned p w →
     Tick e .store
-      #v[.ptr p, ⟨w, f, regGrains⟩] st
+      #v[mkReg .sz .raw p, mkReg w f regGrains] st
       #v[] (setBlockAt st p (storeVal e p w regGrains block))
 
 theorem Grains.toNat_cons
