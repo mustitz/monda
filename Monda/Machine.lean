@@ -673,8 +673,47 @@ def Frame.gather {fr : Frame} (regs : Vector Register fr.vars.length)
 
 def Frame.scatter {fr : Frame} (regs : Vector Register fr.vars.length)
   (ix : List (Fin fr.vars.length)) (vals : Vector Register ix.length)
-  : Vector Register fr.vars.length :=
-  (ix.zip vals.toList).foldl (fun r (j, v) => r.set j.val v j.isLt) regs
+: Vector Register fr.vars.length :=
+  match ix, vals with
+  | [], _ => regs
+  | k :: ix, vals => Frame.scatter (regs.set k.val vals[0] k.isLt) ix vals.tail
+
+@[simp] theorem Frame.scatter_get_of_not_mem {fr : Frame}
+  (regs : Vector Register fr.vars.length) (ix : List (Fin fr.vars.length))
+  (vals : Vector Register ix.length) (j : Fin fr.vars.length) (hj : j ∉ ix)
+:
+  (Frame.scatter regs ix vals)[j] = regs[j]
+:= by
+  induction ix generalizing regs with
+  | nil => rfl
+  | cons k ix ih =>
+    have hj' : j ∉ ix := fun h => hj (List.mem_cons_of_mem k h)
+    have hjk : j ≠ k := fun h => hj (h ▸ List.mem_cons_self)
+    unfold Frame.scatter
+    rw [ih (regs.set k.val vals[0] k.isLt) vals.tail hj']
+    exact Vector.getElem_set_ne k.isLt j.isLt (Fin.val_ne_of_ne hjk.symm)
+
+@[simp] theorem Frame.scatter_get_of_mem {fr : Frame}
+  (regs : Vector Register fr.vars.length) (ix : List (Fin fr.vars.length))
+  (vals : Vector Register ix.length) (j : Fin fr.vars.length)
+  (hnd : ix.Nodup) (hj : j ∈ ix)
+:
+  (Frame.scatter regs ix vals)[j] = vals[ix.idxOf j]'(List.idxOf_lt_length_of_mem hj)
+:= by
+  induction ix generalizing regs with
+  | nil => simp at hj
+  | cons k ix ih =>
+    have hnd' : ix.Nodup := hnd.of_cons
+    have hkix : k ∉ ix := (List.nodup_cons.mp hnd).1
+    unfold Frame.scatter
+    by_cases heq : j = k
+    · subst heq
+      rw [Frame.scatter_get_of_not_mem (regs.set j.val vals[0] j.isLt) ix vals.tail j hkix]
+      simp [List.idxOf_cons_self]
+    · have hj' : j ∈ ix := (List.mem_cons.mp hj).resolve_left heq
+      rw [ih (regs.set k.val vals[0] k.isLt) vals.tail hnd' hj']
+      have hbeq : (k == j) = false := beq_eq_false_iff_ne.mpr (Ne.symm heq)
+      simp [List.idxOf_cons, hbeq, Nat.add_comm]
 
 inductive Frame.Run (e : Endian) {fr : Frame} :
   List (Stmt fr) → Vector Register fr.vars.length → State →

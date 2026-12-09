@@ -45,7 +45,7 @@ theorem triple_u32_correct
   have htick2' : Tick e .add #v[sum₁, a] st₁ outs2 st' := htick2
   obtain ⟨sum₂, ovf₂, rfl, heq₂, rfl⟩ := (Tick.add_iff hw₂ hw₁ hf₂ hf₁ hr).mp htick2'
   have hb : b = sum₂ := by
-    simpa [Fn.Exec.leave, Frame.scatter, triple_u32]
+    simpa [Fn.Exec.leave, triple_u32]
       using congrArg (·[0]) hrets
   subst hb
   obtain ⟨s₂, o₂, hs₂, -, hsum₂⟩ :=
@@ -85,9 +85,9 @@ theorem triple_u32_total
        apply Frame.run_cons_intro
        . simpa [Frame.gather, Fn.Exec.enter, triple_u32] using htick1
        . apply Frame.run_singleton_intro
-         simpa [Frame.gather, Frame.scatter, Fn.Exec.enter, triple_u32] using htick2,
+         simpa [Frame.gather, Fn.Exec.enter, triple_u32] using htick2,
      by
-       simp only [Frame.scatter, triple_u32]
+       simp only [triple_u32]
        rfl⟩
   exact ⟨_, st, hexec, triple_u32_correct e st st a _ a' ⟨ha, hlt⟩ hexec⟩
 
