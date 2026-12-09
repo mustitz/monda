@@ -27,17 +27,12 @@ theorem double_u32_correct
   obtain ⟨ha, hlt⟩ := hpre
   obtain ⟨regs', hrun, hrets⟩ := hexec
   obtain ⟨outs, htick, rfl⟩ := Frame.run_singleton_inv _ _ _ _ _ _ hrun
-  have hw₁ : a.ty.w = Width.b4 := by rw [ha.1]
-  have hf₁ : a.ty.f = Facet.unsigned := by rw [ha.1]
-  have hr : Facet.unsigned ≠ Facet.raw := by decide
   have htick' : Tick e .add #v[a, a] st outs st' := htick
-  obtain ⟨sum, ovf, rfl, heq, rfl⟩ := (Tick.add_iff hw₁ hw₁ hf₁ hf₁ hr).mp htick'
+  obtain ⟨sum, ovf, s', o, rfl, hs, -, hsum, rfl⟩ := Tick.add_unsigned rfl ha ha htick'
   have hb : b = sum := by
     simpa [Fn.Exec.leave, double_u32, double_u32_raw]
       using congrArg (·[0]) hrets
   subst hb
-  obtain ⟨s', o, hs, -, hsum⟩ :=
-    Register.add_unsigned (t := .u32) hw₁ hw₁ hf₁ hf₁ rfl ha.2 ha.2 heq
   simp [Width.size] at hsum hlt
   have : s' = 2 * a' := by omega
   exact this ▸ hs

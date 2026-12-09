@@ -29,28 +29,15 @@ theorem triple_u32_correct
   obtain ⟨regs', hrun, hrets⟩ := hexec
   obtain ⟨outs1, st₁, htick1, hrun2⟩ := Frame.run_cons_inv _ _ _ _ _ _ _ hrun
   obtain ⟨outs2, htick2, rfl⟩ := Frame.run_singleton_inv _ _ _ _ _ _ hrun2
-  have hw₁ : a.ty.w = Width.b4 := by rw [ha.1]
-  have hf₁ : a.ty.f = Facet.unsigned := by rw [ha.1]
-  have hr : Facet.unsigned ≠ Facet.raw := by decide
   have htick1' : Tick e .add #v[a, a] st outs1 st₁ := htick1
-  obtain ⟨sum₁, ovf₁, rfl, heq₁, rfl⟩ := (Tick.add_iff hw₁ hw₁ hf₁ hf₁ hr).mp htick1'
-  have hlt2 : 2 * a' < 2 ^ 32 := by omega
-  obtain ⟨s₁, o₁, hs₁, -, hsum₁⟩ :=
-    Register.add_unsigned (t := .u32) hw₁ hw₁ hf₁ hf₁ rfl ha.2 ha.2 heq₁
-  simp [Width.size] at hsum₁ hlt2
-  have hs₁eq : s₁ = 2 * a' := by omega
-  subst hs₁eq
-  have hw₂ : sum₁.ty.w = Width.b4 := by rw [hs₁.1]
-  have hf₂ : sum₁.ty.f = Facet.unsigned := by rw [hs₁.1]
+  obtain ⟨sum₁, ovf₁, s₁, o₁, rfl, hs₁, -, hsum₁, rfl⟩ := Tick.add_unsigned rfl ha ha htick1'
   have htick2' : Tick e .add #v[sum₁, a] st₁ outs2 st' := htick2
-  obtain ⟨sum₂, ovf₂, rfl, heq₂, rfl⟩ := (Tick.add_iff hw₂ hw₁ hf₂ hf₁ hr).mp htick2'
+  obtain ⟨sum₂, ovf₂, s₂, o₂, rfl, hs₂, -, hsum₂, rfl⟩ := Tick.add_unsigned rfl hs₁ ha htick2'
   have hb : b = sum₂ := by
     simpa [Fn.Exec.leave, triple_u32]
       using congrArg (·[0]) hrets
   subst hb
-  obtain ⟨s₂, o₂, hs₂, -, hsum₂⟩ :=
-    Register.add_unsigned (t := .u32) hw₂ hw₁ hf₂ hf₁ rfl hs₁.2 ha.2 heq₂
-  simp [Width.size] at hsum₂ hlt
+  simp [Width.size] at hsum₁ hsum₂ hlt
   have hs₂eq : s₂ = 3 * a' := by omega
   exact hs₂eq ▸ hs₂
 

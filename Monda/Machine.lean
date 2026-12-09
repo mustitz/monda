@@ -925,6 +925,26 @@ theorem Register.add_unsigned
   obtain ⟨s, o, hs', ho'⟩ := Grains.add_unsigned_some hg1 hg2
   exact ⟨s, o, ⟨htu, hs'⟩, ⟨htu, ho'⟩, Grains.add_unsigned hg1 hg2 hs' ho'⟩
 
+theorem Tick.add_unsigned
+  {e : Endian} {t : Ty} {r₁ r₂ : Register} {x y : Nat} {outs : Vector Register 2} {st st' : State}
+  (hu : t.f = .unsigned) (h₁ : r₁.Holds t x) (h₂ : r₂.Holds t y)
+:
+  Tick e .add #v[r₁, r₂] st outs st' →
+    ∃ sum ovf s o,
+      outs = #v[sum, ovf] ∧ sum.Holds t s ∧ ovf.Holds t o ∧
+      x + y = s + 256 ^ t.w.size * o ∧ st' = st
+:= by
+  intro htick
+  have hw₁ : r₁.ty.w = t.w := by rw [h₁.1]
+  have hw₂ : r₂.ty.w = t.w := by rw [h₂.1]
+  have hf₁ : r₁.ty.f = t.f := by rw [h₁.1]
+  have hf₂ : r₂.ty.f = t.f := by rw [h₂.1]
+  have hr : t.f ≠ .raw := by rw [hu]; decide
+  obtain ⟨sum, ovf, rfl, heq, rfl⟩ := (Tick.add_iff hw₁ hw₂ hf₁ hf₂ hr).mp htick
+  obtain ⟨s, o, hs, ho, hsum⟩ :=
+    Register.add_unsigned hw₁ hw₂ hf₁ hf₂ hu h₁.2 h₂.2 heq
+  exact ⟨sum, ovf, s, o, rfl, hs, ho, hsum, rfl⟩
+
 theorem Frame.run_singleton_inv
   (e : Endian) {fr : Frame} (s : Stmt fr)
   (regs regs' : Vector Register fr.vars.length) (st st' : State)
