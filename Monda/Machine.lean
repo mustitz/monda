@@ -730,6 +730,72 @@ inductive Frame.Run (e : Endian) {frame : Frame} :
     Frame.Run e (s :: body) regs st regs' st'
 
 
+abbrev Frame.Assert (frame : Frame) : Type := Vector Register frame.vars.length → State → Prop
+
+def Frame.Triple
+  (e : Endian) {frame : Frame}
+  (P : Frame.Assert frame) (body : List (Stmt frame)) (Q : Frame.Assert frame)
+: Prop :=
+  ∀ regs st, P regs st →
+    (∃ regs' st', Frame.Run e body regs st regs' st') ∧
+    (∀ regs' st', Frame.Run e body regs st regs' st' → Q regs' st')
+
+
+theorem Frame.triple_nil
+  (e : Endian) {frame : Frame} (P Q : Frame.Assert frame)
+:
+  (∀ regs st, P regs st → Q regs st) →
+  Frame.Triple e P [] Q
+:= by
+  intro hPQ regs st hP
+  constructor
+  · exact ⟨regs, st, Frame.Run.nil⟩
+  · intro regs' st' hrun
+    cases hrun
+    exact hPQ regs st hP
+
+theorem Frame.triple_cons
+  (e : Endian) {frame : Frame} (P R Q : Frame.Assert frame)
+  (s : Stmt frame) (body : List (Stmt frame))
+:
+  Frame.Triple e P [s] R →
+  Frame.Triple e R body Q →
+  Frame.Triple e P (s :: body) Q
+:= by
+  intro hTripleS hTripleBody regs st hP
+  obtain ⟨hexS, hallS⟩ := hTripleS regs st hP
+  constructor
+  · obtain ⟨regs₁, st₁, hrunS⟩ := hexS
+    cases hrunS with
+    | cons htick hrunNil =>
+      cases hrunNil
+      have hR := hallS _ _ (Frame.Run.cons htick Frame.Run.nil)
+      obtain ⟨hexBody, _⟩ := hTripleBody _ _ hR
+      obtain ⟨regs', st', hrunBody⟩ := hexBody
+      exact ⟨regs', st', Frame.Run.cons htick hrunBody⟩
+  · intro regs' st' hrun
+    cases hrun with
+    | cons htick hrunBody =>
+      have hR' := hallS _ _ (Frame.Run.cons htick Frame.Run.nil)
+      obtain ⟨_, hallBody'⟩ := hTripleBody _ _ hR'
+      exact hallBody' regs' st' hrunBody
+
+theorem Frame.triple_conseq
+  (e : Endian) {frame : Frame} (P P' Q Q' : Frame.Assert frame)
+  (body : List (Stmt frame))
+:
+  (∀ regs st, P regs st → P' regs st) →
+  Frame.Triple e P' body Q' →
+  (∀ regs st, Q' regs st → Q regs st) →
+  Frame.Triple e P body Q
+:= by
+  intro hPP' hTriple hQ'Q regs st hP
+  obtain ⟨hex, hall⟩ := hTriple regs st (hPP' regs st hP)
+  constructor
+  · exact hex
+  · intro regs' st' hrun
+    exact hQ'Q regs' st' (hall regs' st' hrun)
+
 structure Fn.Raw where
   frame : Frame
   body  : List (Stmt frame)
@@ -765,6 +831,36 @@ where
       else mkReg f.frame.vars[i].w f.frame.vars[i].f Poison.mk
   leave (regs' : Vector Register f.frame.vars.length) (i : Fin f.frame.rets.length) : Register :=
     regs'[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
+
+
+def Fn.Triple
+  (e : Endian) (f : Fn)
+  (P : Vector Register f.frame.args.length → State → Prop)
+  (Q : Vector Register f.frame.rets.length → State → Prop)
+: Prop :=
+  ∀ args st, P args st →
+    (∃ rets st', f.Exec e args st rets st') ∧
+    (∀ rets st', f.Exec e args st rets st' → Q rets st')
+
+theorem Fn.triple_of_body
+  (e : Endian) (f : Fn)
+  (P : Vector Register f.frame.args.length → State → Prop)
+  (Q : Vector Register f.frame.rets.length → State → Prop)
+:
+  Frame.Triple e
+    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.Exec.enter f args) ∧ P args st)
+    f.body
+    (fun regs st => Q (Vector.ofFn (Fn.Exec.leave f regs)) st) →
+  Fn.Triple e f P Q
+:= by
+  intro hFrameTriple args st hP
+  obtain ⟨hex, hall⟩ := hFrameTriple (Vector.ofFn (Fn.Exec.enter f args)) st ⟨args, rfl, hP⟩
+  constructor
+  · obtain ⟨regs', st', hrun⟩ := hex
+    exact ⟨Vector.ofFn (Fn.Exec.leave f regs'), st', regs', hrun, rfl⟩
+  · intro rets st' hfexec
+    obtain ⟨regs', hrun, rfl⟩ := hfexec
+    exact hall regs' st' hrun
 
 
 syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
@@ -1049,5 +1145,52 @@ theorem Frame.run_cons
     apply Frame.run_cons_intro
     . exact htick
     . exact hrun
+
+theorem Frame.triple_add_unsigned_wp
+  (e : Endian) {frame : Frame} (Q : Frame.Assert frame)
+  (t : Ty) (i j k l : Fin frame.vars.length)
+  (hu : t.f = .unsigned)
+:
+  Frame.Triple e
+    (fun regs st => ∃ x y, regs[i].Holds t x ∧ regs[j].Holds t y ∧
+      ∀ sum ovf s o, sum.Holds t s → ovf.Holds t o → x + y = s + 256 ^ t.w.size * o →
+        Q (Frame.scatter regs [k, l] #v[sum, ovf]) st)
+    [⟨.add, t, [i, j], [k, l]⟩]
+    Q
+:= by
+  intro regs st hP
+  obtain ⟨x, y, hx, hy, hcont⟩ := hP
+  have hgather : Frame.gather regs [i, j] = #v[regs[i], regs[j]] := by
+    apply Vector.ext
+    intro n hn
+    match n, hn with
+    | 0, _ => rfl
+    | 1, _ => rfl
+  obtain ⟨sum, ovf, s, o, htick, hs, ho, hsum⟩ := Tick.add_unsigned_exists hu hx hy
+  rw [← hgather] at htick
+  constructor
+  · exact ⟨_, _, Frame.Run.cons htick Frame.Run.nil⟩
+  · intro regs' st' hrun
+    obtain ⟨outs, htick', rfl⟩ := Frame.run_singleton_inv e _ regs regs' st st' hrun
+    rw [hgather] at htick'
+    obtain ⟨sum', ovf', s', o', rfl, hs', ho', hsum', rfl⟩ := Tick.add_unsigned hu hx hy htick'
+    exact hcont sum' ovf' s' o' hs' ho' hsum'
+
+theorem Frame.triple_add_unsigned_sp
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
+  (t : Ty) (i j k l : Fin frame.vars.length) (x y : Nat)
+  (hu : t.f = .unsigned)
+  (hpre : ∀ regs st, P regs st → regs[i].Holds t x ∧ regs[j].Holds t y)
+:
+  Frame.Triple e P [⟨.add, t, [i, j], [k, l]⟩]
+    (fun regs' st => ∃ regs sum ovf s o,
+      P regs st ∧ regs' = Frame.scatter regs [k, l] #v[sum, ovf] ∧
+      sum.Holds t s ∧ ovf.Holds t o ∧ x + y = s + 256 ^ t.w.size * o)
+:= by
+  refine Frame.triple_conseq e P _ _ _ [⟨.add, t, [i, j], [k, l]⟩]
+    ?_ (Frame.triple_add_unsigned_wp e _ t i j k l hu) (fun regs st h => h)
+  intro regs st hP
+  obtain ⟨hx, hy⟩ := hpre regs st hP
+  exact ⟨x, y, hx, hy, fun sum ovf s o hs ho hsum => ⟨regs, sum, ovf, s, o, hP, rfl, hs, ho, hsum⟩⟩
 
 end Monda
