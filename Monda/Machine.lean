@@ -833,4 +833,72 @@ theorem Grains.add_unsigned_some
     simp
     omega
 
+theorem Grains.toNat_cast
+  {w₁ w₂ : Width} (h : w₁ = w₂) (g : Grains w₁.size) {k : Nat}
+: Grains.toNat g = some k → Grains.toNat (h ▸ g) = some k := by
+  subst h
+  exact id
+
+theorem Register.add_unsigned
+  {t : Ty} {r₁ r₂ sum ovf : Register} {a b : Nat}
+  (hw₁ : r₁.ty.w = t.w) (hw₂ : r₂.ty.w = t.w)
+  (hf₁ : r₁.ty.f = t.f) (hf₂ : r₂.ty.f = t.f)
+  (hu : t.f = .unsigned)
+  (hv1 : r₁.grains.toNat = some a) (hv2 : r₂.grains.toNat = some b)
+:
+  Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, ovf) →
+  ∃ s o, sum.Holds t s ∧ ovf.Holds t o ∧ a + b = s + 256 ^ t.w.size * o
+:= by
+  intro heq
+  have hg1 := Grains.toNat_cast hw₁ r₁.grains hv1
+  have hg2 := Grains.toNat_cast hw₂ r₂.grains hv2
+  have htu : (⟨t.w, Facet.unsigned⟩ : Ty) = t := by rw [← hu]
+  simp only [Register.add, hu] at heq
+  injection heq with hsum hovf
+  subst hsum
+  subst hovf
+  obtain ⟨s, o, hs', ho'⟩ := Grains.add_unsigned_some hg1 hg2
+  exact ⟨s, o, ⟨htu, hs'⟩, ⟨htu, ho'⟩, Grains.add_unsigned hg1 hg2 hs' ho'⟩
+
+theorem Frame.run_singleton_inv
+  (e : Endian) {fr : Frame} (s : Stmt fr)
+  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+:
+  Frame.Run e [s] regs st regs' st' →
+  ∃ outs : Vector Register s.outs.length,
+    Tick e s.instr (Frame.gather regs s.ins) st outs st' ∧
+    regs' = Frame.scatter regs s.outs outs
+:= by
+  intro h
+  cases h with
+  | cons htick hrun =>
+    cases hrun
+    exact ⟨_, htick, rfl⟩
+
+theorem Frame.run_singleton_intro
+  (e : Endian) {fr : Frame} (s : Stmt fr)
+  (regs : Vector Register fr.vars.length) (st st' : State)
+  (outs : Vector Register s.outs.length)
+:
+  Tick e s.instr (Frame.gather regs s.ins) st outs st' →
+  Frame.Run e [s] regs st (Frame.scatter regs s.outs outs) st'
+:= by
+  intro htick
+  exact Frame.Run.cons htick Frame.Run.nil
+
+theorem Frame.run_singleton
+  (e : Endian) {fr : Frame} (s : Stmt fr)
+  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+:
+  Frame.Run e [s] regs st regs' st' ↔
+  ∃ outs : Vector Register s.outs.length,
+    Tick e s.instr (Frame.gather regs s.ins) st outs st' ∧
+    regs' = Frame.scatter regs s.outs outs
+:= by
+  constructor
+  . apply Frame.run_singleton_inv
+  . rintro ⟨outs, h, rfl⟩
+    apply Frame.run_singleton_intro
+    exact h
+
 end Monda

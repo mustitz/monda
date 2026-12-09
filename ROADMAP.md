@@ -11,14 +11,12 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Proved: unsigned `add` is addition on `Nat`
 - Old `Tick` with rules `add`, `allocOk`, `allocNull`, `load`, `store`
 - `Signature`, `Frame`, `Stmt`, `Fn.Raw`/`Fn` in `Machine.lean`: instruction signatures, function frame/body, well-formedness via `decide`
-- Example: `Examples/Double_Gen.lean` — `double_u32` (no spec/proof yet)
+- Example: `Examples/Double_Gen.lean` — `double_u32`, `double_u32_pre`, `double_u32_correct` and `double_u32_total` (both proved)
+- Proved: `Register.add_unsigned`, `Frame.run_singleton` (and `_inv`/`_intro`)
 
 ## Next steps
 
-- [ ] Goal: `double(a) = add(a, a)` as a MuVM function and `double_spec`
-- [ ] `Instruction` with `add` and `ret`
-- [ ] `Tick` with a rule for `add`
-- [ ] Proof of `double_spec`
+- [ ] `Instruction` with `ret`
 - [ ] Migration of the rest of the old code (migration section in DESIGN.md)
 - [ ] `natAdd` on the new MuVM
 
