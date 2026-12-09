@@ -901,4 +901,46 @@ theorem Frame.run_singleton
     apply Frame.run_singleton_intro
     exact h
 
+theorem Frame.run_cons_inv
+  (e : Endian) {fr : Frame} (s : Stmt fr) (body : List (Stmt fr))
+  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+:
+  Frame.Run e (s :: body) regs st regs' st' →
+  ∃ (outs : Vector Register s.outs.length) (st₁ : State),
+    Tick e s.instr (Frame.gather regs s.ins) st outs st₁ ∧
+    Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st'
+:= by
+  intro h
+  cases h with
+  | cons htick hrun =>
+    exact ⟨_, _, htick, hrun⟩
+
+theorem Frame.run_cons_intro
+  (e : Endian) {fr : Frame} (s : Stmt fr) (body : List (Stmt fr))
+  (regs regs' : Vector Register fr.vars.length) (st st₁ st' : State)
+  (outs : Vector Register s.outs.length)
+:
+  Tick e s.instr (Frame.gather regs s.ins) st outs st₁ →
+  Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st' →
+  Frame.Run e (s :: body) regs st regs' st'
+:= by
+  intro htick hrun
+  exact Frame.Run.cons htick hrun
+
+theorem Frame.run_cons
+  (e : Endian) {fr : Frame} (s : Stmt fr) (body : List (Stmt fr))
+  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+:
+  Frame.Run e (s :: body) regs st regs' st' ↔
+  ∃ (outs : Vector Register s.outs.length) (st₁ : State),
+    Tick e s.instr (Frame.gather regs s.ins) st outs st₁ ∧
+    Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st'
+:= by
+  constructor
+  . apply Frame.run_cons_inv
+  . rintro ⟨outs, st₁, htick, hrun⟩
+    apply Frame.run_cons_intro
+    . exact htick
+    . exact hrun
+
 end Monda
