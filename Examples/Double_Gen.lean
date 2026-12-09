@@ -27,27 +27,20 @@ theorem double_u32_correct
   obtain ⟨ha, hlt⟩ := hpre
   obtain ⟨regs', hrun, hrets⟩ := hexec
   obtain ⟨outs, htick, rfl⟩ := Frame.run_singleton_inv _ _ _ _ _ _ hrun
-  generalize hin : Frame.gather _ _ = ins at htick
-  cases htick with
-  | @add _ w f r₁ r₂ sum ovf hw₁ hw₂ hws hwo hf₁ hf₂ hfs hfo hr heq =>
-    have h₁ : a = r₁ := by
-      simpa [Frame.gather, Fn.Exec.enter, double_u32, double_u32_raw]
-        using congrArg (·[0]) hin
-    have h₂ : a = r₂ := by
-      simpa [Frame.gather, Fn.Exec.enter, double_u32, double_u32_raw]
-        using congrArg (·[1]) hin
-    have hb : b = sum := by
-      simpa [Fn.Exec.leave, Frame.scatter, double_u32, double_u32_raw]
-        using congrArg (·[0]) hrets
-    subst h₁ h₂ hb
-    have hw : w = .b4 := by rw [← hw₁, ha.1]
-    have hf : f = .unsigned := by rw [← hf₁, ha.1]
-    subst hw hf
-    obtain ⟨s', o, hs, -, hsum⟩ :=
-      Register.add_unsigned (t := .u32) hw₁ hw₂ hf₁ hf₂ rfl ha.2 ha.2 heq
-    simp [Width.size] at hsum hlt
-    have : s' = 2 * a' := by omega
-    exact this ▸ hs
+  have hw₁ : a.ty.w = Width.b4 := by rw [ha.1]
+  have hf₁ : a.ty.f = Facet.unsigned := by rw [ha.1]
+  have hr : Facet.unsigned ≠ Facet.raw := by decide
+  have htick' : Tick e .add #v[a, a] st outs st' := htick
+  obtain ⟨sum, ovf, rfl, heq, rfl⟩ := (Tick.add_iff hw₁ hw₁ hf₁ hf₁ hr).mp htick'
+  have hb : b = sum := by
+    simpa [Fn.Exec.leave, Frame.scatter, double_u32, double_u32_raw]
+      using congrArg (·[0]) hrets
+  subst hb
+  obtain ⟨s', o, hs, -, hsum⟩ :=
+    Register.add_unsigned (t := .u32) hw₁ hw₁ hf₁ hf₁ rfl ha.2 ha.2 heq
+  simp [Width.size] at hsum hlt
+  have : s' = 2 * a' := by omega
+  exact this ▸ hs
 
 theorem double_u32_total
   (e : Endian) (st : State) (a : Register) (a' : Nat)

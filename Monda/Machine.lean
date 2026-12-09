@@ -615,6 +615,32 @@ inductive Tick (e : Endian) : {k m : Nat} →
       #v[] (setBlockAt st p (storeVal e p w regGrains block))
 
 
+theorem Tick.add_iff
+  {e : Endian} {w : Width} {f : Facet} {r₁ r₂ : Register} {outs : Vector Register 2} {st st' : State}
+  (hw₁ : r₁.ty.w = w) (hw₂ : r₂.ty.w = w) (hf₁ : r₁.ty.f = f) (hf₂ : r₂.ty.f = f) (hr : f ≠ .raw)
+:
+  Tick e .add #v[r₁, r₂] st outs st' ↔
+    ∃ sum ovf, outs = #v[sum, ovf] ∧ Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, ovf) ∧ st' = st
+:= by
+  constructor
+  · intro h
+    cases h with
+    | @add _ w' f' _ _ sum ov hw₁' hw₂' hws hwo hf₁' hf₂' hfs hfo hr' heq =>
+      have hw : w' = w := hw₁'.symm.trans hw₁
+      have hf : f' = f := hf₁'.symm.trans hf₁
+      subst hw
+      subst hf
+      exact ⟨sum, ov, rfl, heq, rfl⟩
+  · rintro ⟨sum, ovf, rfl, heq, rfl⟩
+    have heq1 : sum = (Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂).1 := (congrArg Prod.fst heq).symm
+    have heq2 : ovf = (Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂).2 := (congrArg Prod.snd heq).symm
+    have hws : sum.ty.w = w := heq1 ▸ rfl
+    have hwo : ovf.ty.w = w := heq2 ▸ rfl
+    have hfs : sum.ty.f = f := heq1 ▸ rfl
+    have hfo : ovf.ty.f = f := heq2 ▸ rfl
+    exact Tick.add hw₁ hw₂ hws hwo hf₁ hf₂ hfs hfo hr heq
+
+
 structure Frame where
   args : List Ty
   rets : List Ty
