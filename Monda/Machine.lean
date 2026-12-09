@@ -647,40 +647,40 @@ structure Frame where
   auxs : List Ty
 
 
-def Frame.vars (fr : Frame) : List Ty := fr.args ++ fr.rets ++ fr.auxs
+def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.auxs
 
 
-structure Stmt (fr : Frame) where
+structure Stmt (frame : Frame) where
   instr  : Instruction
   params : instr.signature.Params
-  ins    : List (Fin fr.vars.length)
-  outs   : List (Fin fr.vars.length)
+  ins    : List (Fin frame.vars.length)
+  outs   : List (Fin frame.vars.length)
 
 
-def Stmt.WF {fr : Frame} (s : Stmt fr) : Prop :=
+def Stmt.WF {frame : Frame} (s : Stmt frame) : Prop :=
   s.instr.signature.guard s.params ∧
-  s.ins.map fr.vars.get = s.instr.signature.ins s.params ∧
-  s.outs.map fr.vars.get = s.instr.signature.outs s.params
+  s.ins.map frame.vars.get = s.instr.signature.ins s.params ∧
+  s.outs.map frame.vars.get = s.instr.signature.outs s.params
 
 
-instance {fr : Frame} (s : Stmt fr) : Decidable s.WF :=
+instance {frame : Frame} (s : Stmt frame) : Decidable s.WF :=
   inferInstanceAs (Decidable (_ ∧ _ ∧ _))
 
 
-def Frame.gather {fr : Frame} (regs : Vector Register fr.vars.length)
-  (ix : List (Fin fr.vars.length)) : Vector Register ix.length :=
+def Frame.gather {frame : Frame} (regs : Vector Register frame.vars.length)
+  (ix : List (Fin frame.vars.length)) : Vector Register ix.length :=
   Vector.ofFn fun i => regs[ix[i]]
 
-def Frame.scatter {fr : Frame} (regs : Vector Register fr.vars.length)
-  (ix : List (Fin fr.vars.length)) (vals : Vector Register ix.length)
-: Vector Register fr.vars.length :=
+def Frame.scatter {frame : Frame} (regs : Vector Register frame.vars.length)
+  (ix : List (Fin frame.vars.length)) (vals : Vector Register ix.length)
+: Vector Register frame.vars.length :=
   match ix, vals with
   | [], _ => regs
   | k :: ix, vals => Frame.scatter (regs.set k.val vals[0] k.isLt) ix vals.tail
 
-@[simp] theorem Frame.scatter_get_of_not_mem {fr : Frame}
-  (regs : Vector Register fr.vars.length) (ix : List (Fin fr.vars.length))
-  (vals : Vector Register ix.length) (j : Fin fr.vars.length) (hj : j ∉ ix)
+@[simp] theorem Frame.scatter_get_of_not_mem {frame : Frame}
+  (regs : Vector Register frame.vars.length) (ix : List (Fin frame.vars.length))
+  (vals : Vector Register ix.length) (j : Fin frame.vars.length) (hj : j ∉ ix)
 :
   (Frame.scatter regs ix vals)[j] = regs[j]
 := by
@@ -693,9 +693,9 @@ def Frame.scatter {fr : Frame} (regs : Vector Register fr.vars.length)
     rw [ih (regs.set k.val vals[0] k.isLt) vals.tail hj']
     exact Vector.getElem_set_ne k.isLt j.isLt (Fin.val_ne_of_ne hjk.symm)
 
-@[simp] theorem Frame.scatter_get_of_mem {fr : Frame}
-  (regs : Vector Register fr.vars.length) (ix : List (Fin fr.vars.length))
-  (vals : Vector Register ix.length) (j : Fin fr.vars.length)
+@[simp] theorem Frame.scatter_get_of_mem {frame : Frame}
+  (regs : Vector Register frame.vars.length) (ix : List (Fin frame.vars.length))
+  (vals : Vector Register ix.length) (j : Fin frame.vars.length)
   (hnd : ix.Nodup) (hj : j ∈ ix)
 :
   (Frame.scatter regs ix vals)[j] = vals[ix.idxOf j]'(List.idxOf_lt_length_of_mem hj)
@@ -715,15 +715,15 @@ def Frame.scatter {fr : Frame} (regs : Vector Register fr.vars.length)
       have hbeq : (k == j) = false := beq_eq_false_iff_ne.mpr (Ne.symm heq)
       simp [List.idxOf_cons, hbeq, Nat.add_comm]
 
-inductive Frame.Run (e : Endian) {fr : Frame} :
-  List (Stmt fr) → Vector Register fr.vars.length → State →
-  Vector Register fr.vars.length → State → Prop
+inductive Frame.Run (e : Endian) {frame : Frame} :
+  List (Stmt frame) → Vector Register frame.vars.length → State →
+  Vector Register frame.vars.length → State → Prop
 
-  | nil {regs : Vector Register fr.vars.length} {st : State} :
+  | nil {regs : Vector Register frame.vars.length} {st : State} :
     Frame.Run e [] regs st regs st
 
-  | cons {s : Stmt fr} {body : List (Stmt fr)}
-      {regs regs' : Vector Register fr.vars.length} {st st₁ st' : State}
+  | cons {s : Stmt frame} {body : List (Stmt frame)}
+      {regs regs' : Vector Register frame.vars.length} {st st₁ st' : State}
       {outs : Vector Register s.outs.length} :
     Tick e s.instr (Frame.gather regs s.ins) st outs st₁ →
     Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st' →
@@ -968,8 +968,8 @@ theorem Tick.add_unsigned_exists
   exact ⟨sum, ovf, s, o, htick, hs, ho, hsum⟩
 
 theorem Frame.run_singleton_inv
-  (e : Endian) {fr : Frame} (s : Stmt fr)
-  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+  (e : Endian) {frame : Frame} (s : Stmt frame)
+  (regs regs' : Vector Register frame.vars.length) (st st' : State)
 :
   Frame.Run e [s] regs st regs' st' →
   ∃ outs : Vector Register s.outs.length,
@@ -983,8 +983,8 @@ theorem Frame.run_singleton_inv
     exact ⟨_, htick, rfl⟩
 
 theorem Frame.run_singleton_intro
-  (e : Endian) {fr : Frame} (s : Stmt fr)
-  (regs : Vector Register fr.vars.length) (st st' : State)
+  (e : Endian) {frame : Frame} (s : Stmt frame)
+  (regs : Vector Register frame.vars.length) (st st' : State)
   (outs : Vector Register s.outs.length)
 :
   Tick e s.instr (Frame.gather regs s.ins) st outs st' →
@@ -994,8 +994,8 @@ theorem Frame.run_singleton_intro
   exact Frame.Run.cons htick Frame.Run.nil
 
 theorem Frame.run_singleton
-  (e : Endian) {fr : Frame} (s : Stmt fr)
-  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+  (e : Endian) {frame : Frame} (s : Stmt frame)
+  (regs regs' : Vector Register frame.vars.length) (st st' : State)
 :
   Frame.Run e [s] regs st regs' st' ↔
   ∃ outs : Vector Register s.outs.length,
@@ -1009,8 +1009,8 @@ theorem Frame.run_singleton
     exact h
 
 theorem Frame.run_cons_inv
-  (e : Endian) {fr : Frame} (s : Stmt fr) (body : List (Stmt fr))
-  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+  (e : Endian) {frame : Frame} (s : Stmt frame) (body : List (Stmt frame))
+  (regs regs' : Vector Register frame.vars.length) (st st' : State)
 :
   Frame.Run e (s :: body) regs st regs' st' →
   ∃ (outs : Vector Register s.outs.length) (st₁ : State),
@@ -1023,8 +1023,8 @@ theorem Frame.run_cons_inv
     exact ⟨_, _, htick, hrun⟩
 
 theorem Frame.run_cons_intro
-  (e : Endian) {fr : Frame} (s : Stmt fr) (body : List (Stmt fr))
-  (regs regs' : Vector Register fr.vars.length) (st st₁ st' : State)
+  (e : Endian) {frame : Frame} (s : Stmt frame) (body : List (Stmt frame))
+  (regs regs' : Vector Register frame.vars.length) (st st₁ st' : State)
   (outs : Vector Register s.outs.length)
 :
   Tick e s.instr (Frame.gather regs s.ins) st outs st₁ →
@@ -1035,8 +1035,8 @@ theorem Frame.run_cons_intro
   exact Frame.Run.cons htick hrun
 
 theorem Frame.run_cons
-  (e : Endian) {fr : Frame} (s : Stmt fr) (body : List (Stmt fr))
-  (regs regs' : Vector Register fr.vars.length) (st st' : State)
+  (e : Endian) {frame : Frame} (s : Stmt frame) (body : List (Stmt frame))
+  (regs regs' : Vector Register frame.vars.length) (st st' : State)
 :
   Frame.Run e (s :: body) regs st regs' st' ↔
   ∃ (outs : Vector Register s.outs.length) (st₁ : State),
