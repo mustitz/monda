@@ -51,23 +51,15 @@ theorem triple_u32_total
 := by
   intro hpre
   obtain ⟨ha, hlt⟩ := hpre
-  have hr : a.ty.f ≠ Facet.raw := by rw [ha.1]; decide
-  have htick1 : Tick e .add #v[a, a] st
-      #v[(Register.add a a rfl rfl rfl rfl).1, (Register.add a a rfl rfl rfl rfl).2] st :=
-    Tick.add rfl rfl rfl rfl rfl rfl rfl rfl hr rfl
-  have htick2 : Tick e .add #v[(Register.add a a rfl rfl rfl rfl).1, a] st
-      #v[(Register.add (Register.add a a rfl rfl rfl rfl).1 a rfl rfl rfl rfl).1,
-         (Register.add (Register.add a a rfl rfl rfl rfl).1 a rfl rfl rfl rfl).2] st :=
-    Tick.add rfl rfl rfl rfl rfl rfl rfl rfl hr rfl
-  have hexec : triple_u32.Exec e #v[a] st
-      #v[(Register.add (Register.add a a rfl rfl rfl rfl).1 a rfl rfl rfl rfl).1] st :=
+  obtain ⟨sum₁, ovf₁, s₁, -, htick1, hs₁, -, -⟩ := Tick.add_unsigned_exists rfl ha ha
+  obtain ⟨sum₂, ovf₂, -, -, htick2, -, -, -⟩ := Tick.add_unsigned_exists rfl hs₁ ha
+  have hexec : triple_u32.Exec e #v[a] st #v[sum₂] st :=
     ⟨Frame.scatter
         (Frame.scatter (Vector.ofFn (Fn.Exec.enter triple_u32 #v[a]))
           [⟨2, by decide⟩, ⟨3, by decide⟩]
-          #v[(Register.add a a rfl rfl rfl rfl).1, (Register.add a a rfl rfl rfl rfl).2])
+          #v[sum₁, ovf₁])
         [⟨1, by decide⟩, ⟨4, by decide⟩]
-        #v[(Register.add (Register.add a a rfl rfl rfl rfl).1 a rfl rfl rfl rfl).1,
-           (Register.add (Register.add a a rfl rfl rfl rfl).1 a rfl rfl rfl rfl).2],
+        #v[sum₂, ovf₂],
      by
        apply Frame.run_cons_intro
        . simpa [Frame.gather, Fn.Exec.enter, triple_u32] using htick1

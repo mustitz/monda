@@ -47,13 +47,10 @@ theorem double_u32_total
 := by
   intro hpre
   obtain ⟨ha, hlt⟩ := hpre
-  have hr : a.ty.f ≠ Facet.raw := by rw [ha.1]; decide
-  have htick : Tick e .add #v[a, a] st
-      #v[(Register.add a a rfl rfl rfl rfl).1, (Register.add a a rfl rfl rfl rfl).2] st :=
-    Tick.add rfl rfl rfl rfl rfl rfl rfl rfl hr rfl
-  have hexec : double_u32.Exec e #v[a] st #v[(Register.add a a rfl rfl rfl rfl).1] st :=
+  obtain ⟨sum, ovf, -, -, htick, -, -, -⟩ := Tick.add_unsigned_exists rfl ha ha
+  have hexec : double_u32.Exec e #v[a] st #v[sum] st :=
     ⟨Frame.scatter (Vector.ofFn (Fn.Exec.enter double_u32 #v[a])) [⟨1, by decide⟩, ⟨2, by decide⟩]
-        #v[(Register.add a a rfl rfl rfl rfl).1, (Register.add a a rfl rfl rfl rfl).2],
+        #v[sum, ovf],
      by
        apply Frame.run_singleton_intro
        simpa [Frame.gather, Fn.Exec.enter, double_u32, double_u32_raw] using htick,
