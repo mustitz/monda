@@ -73,7 +73,8 @@ theorem double_u32_spec_wp
 := by
   apply Fn.triple_of_body
   refine Frame.triple_conseq e _ _ _ _ _ ?_
-    (Frame.triple_add_unsigned_wp e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩ rfl)
+    (Frame.triple_add_unsigned_wp e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩ rfl
+      (by decide))
     (fun _ _ h => h)
   rintro regs st ⟨args, rfl, rfl, ha, hlt⟩
   refine ⟨a', a', ?_, ?_, ?_⟩
@@ -102,7 +103,7 @@ theorem double_u32_spec_sp
   apply Fn.triple_of_body
   refine Frame.triple_conseq e _ _ _ _ _ (fun _ _ h => h)
     (Frame.triple_add_unsigned_sp e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩
-      a' a' rfl ?_) ?_
+      a' a' rfl (by decide) ?_) ?_
   · rintro regs st ⟨args, rfl, rfl, ha, -⟩
     exact ⟨by simpa [Fn.Exec.enter] using ha, by simpa [Fn.Exec.enter] using ha⟩
   · rintro regs' st ⟨regs, sum, ovf, s, o, ⟨args, rfl, -, -, hlt⟩, rfl, hs, -, hsum⟩
@@ -125,6 +126,7 @@ theorem double_u32_ahalts
 := by
   apply Fn.ahalts_of_body
   apply Frame.ahalts_add_unsigned e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩ rfl
+    (by decide)
   rintro regs st ⟨args, rfl, rfl, ha, hlt⟩
   exact ⟨a', a', by simpa [Fn.Exec.enter] using ha, by simpa [Fn.Exec.enter] using ha⟩
 

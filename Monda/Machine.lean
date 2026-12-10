@@ -650,21 +650,33 @@ structure Frame where
 def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.auxs
 
 
-structure Stmt (frame : Frame) where
+structure Stmt.Raw (frame : Frame) where
   instr  : Instruction
   params : instr.signature.Params
   ins    : List (Fin frame.vars.length)
   outs   : List (Fin frame.vars.length)
 
 
-def Stmt.WF {frame : Frame} (s : Stmt frame) : Prop :=
-  s.instr.signature.guard s.params ∧
-  s.ins.map frame.vars.get = s.instr.signature.ins s.params ∧
-  s.outs.map frame.vars.get = s.instr.signature.outs s.params
+structure Stmt.Raw.WF {frame : Frame} (s : Stmt.Raw frame) : Prop where
+  valid_params : s.instr.signature.guard s.params
+  same_inps    : s.ins.map frame.vars.get = s.instr.signature.ins s.params
+  same_outs    : s.outs.map frame.vars.get = s.instr.signature.outs s.params
 
 
-instance {frame : Frame} (s : Stmt frame) : Decidable s.WF :=
-  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+instance {frame : Frame} (s : Stmt.Raw frame) : Decidable s.WF :=
+  decidable_of_iff
+    (s.instr.signature.guard s.params ∧
+      s.ins.map frame.vars.get = s.instr.signature.ins s.params ∧
+      s.outs.map frame.vars.get = s.instr.signature.outs s.params)
+    ⟨fun ⟨g, i, o⟩ => ⟨g, i, o⟩, fun ⟨g, i, o⟩ => ⟨g, i, o⟩⟩
+
+
+def Stmt (frame : Frame) := { s : Stmt.Raw frame // s.WF }
+
+abbrev Stmt.instr {frame : Frame} (s : Stmt frame) : Instruction := s.val.instr
+abbrev Stmt.params {frame : Frame} (s : Stmt frame) : s.instr.signature.Params := s.val.params
+abbrev Stmt.ins {frame : Frame} (s : Stmt frame) : List (Fin frame.vars.length) := s.val.ins
+abbrev Stmt.outs {frame : Frame} (s : Stmt frame) : List (Fin frame.vars.length) := s.val.outs
 
 
 def Frame.gather {frame : Frame} (regs : Vector Register frame.vars.length)
@@ -832,11 +844,11 @@ structure Fn.Raw where
   body  : List (Stmt frame)
 
 
-def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.WF
+def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.val.WF
 
 
 instance (f : Fn.Raw) : Decidable f.WF :=
-  inferInstanceAs (Decidable (∀ s ∈ f.body, s.WF))
+  inferInstanceAs (Decidable (∀ s ∈ f.body, s.val.WF))
 
 
 def Fn := { f : Fn.Raw // f.WF }
@@ -931,7 +943,7 @@ syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
 macro_rules
   | `(#inst $[ % $outs],* := $i:ident $p $[ % $ins]*) => do
     let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
-    `(⟨$instr, $p, [$[⟨$ins, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩)
+    `(⟨⟨$instr, $p, [$[⟨$ins, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
 
 
 theorem Grains.toNat_cons
@@ -1213,9 +1225,10 @@ theorem Frame.ahalts_add_unsigned
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
   (t : Ty) (i j k l : Fin frame.vars.length)
   (hu : t.f = .unsigned)
+  (hwf : (⟨.add, t, [i, j], [k, l]⟩ : Stmt.Raw frame).WF)
   (hpre : ∀ regs st, P regs st → ∃ x y, regs[i].Holds t x ∧ regs[j].Holds t y)
 :
-  Frame.AHalts e P [⟨.add, t, [i, j], [k, l]⟩]
+  Frame.AHalts e P [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
 := by
   intro regs st hP
   obtain ⟨x, y, hx, hy⟩ := hpre regs st hP
@@ -1226,12 +1239,13 @@ theorem Frame.triple_add_unsigned_wp
   (e : Endian) {frame : Frame} (Q : Frame.Assert frame)
   (t : Ty) (i j k l : Fin frame.vars.length)
   (hu : t.f = .unsigned)
+  (hwf : (⟨.add, t, [i, j], [k, l]⟩ : Stmt.Raw frame).WF)
 :
   Frame.Triple e
     (fun regs st => ∃ x y, regs[i].Holds t x ∧ regs[j].Holds t y ∧
       ∀ sum ovf s o, sum.Holds t s → ovf.Holds t o → x + y = s + 256 ^ t.w.size * o →
         Q (Frame.scatter regs [k, l] #v[sum, ovf]) st)
-    [⟨.add, t, [i, j], [k, l]⟩]
+    [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
     Q
 := by
   intro regs st hP
@@ -1245,15 +1259,16 @@ theorem Frame.triple_add_unsigned_sp
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
   (t : Ty) (i j k l : Fin frame.vars.length) (x y : Nat)
   (hu : t.f = .unsigned)
+  (hwf : (⟨.add, t, [i, j], [k, l]⟩ : Stmt.Raw frame).WF)
   (hpre : ∀ regs st, P regs st → regs[i].Holds t x ∧ regs[j].Holds t y)
 :
-  Frame.Triple e P [⟨.add, t, [i, j], [k, l]⟩]
+  Frame.Triple e P [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
     (fun regs' st => ∃ regs sum ovf s o,
       P regs st ∧ regs' = Frame.scatter regs [k, l] #v[sum, ovf] ∧
       sum.Holds t s ∧ ovf.Holds t o ∧ x + y = s + 256 ^ t.w.size * o)
 := by
-  refine Frame.triple_conseq e P _ _ _ [⟨.add, t, [i, j], [k, l]⟩]
-    ?_ (Frame.triple_add_unsigned_wp e _ t i j k l hu) (fun regs st h => h)
+  refine Frame.triple_conseq e P _ _ _ [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
+    ?_ (Frame.triple_add_unsigned_wp e _ t i j k l hu hwf) (fun regs st h => h)
   intro regs st hP
   obtain ⟨hx, hy⟩ := hpre regs st hP
   exact ⟨x, y, hx, hy, fun sum ovf s o hs ho hsum => ⟨regs, sum, ovf, s, o, hP, rfl, hs, ho, hsum⟩⟩

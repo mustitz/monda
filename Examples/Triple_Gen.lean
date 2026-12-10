@@ -84,9 +84,11 @@ theorem triple_u32_spec_wp
 := by
   apply Fn.triple_of_body
   refine Frame.triple_cons e _ _ _ _ _ ?_
-    (Frame.triple_add_unsigned_wp e _ .u32 ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩ rfl)
+    (Frame.triple_add_unsigned_wp e _ .u32 ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩ rfl
+      (by decide))
   refine Frame.triple_conseq e _ _ _ _ _ ?_
-    (Frame.triple_add_unsigned_wp e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ rfl)
+    (Frame.triple_add_unsigned_wp e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ rfl
+      (by decide))
     (fun _ _ h => h)
   rintro regs st ⟨args, rfl, rfl, ha, hlt⟩
   refine ⟨a', a', ?_, ?_, ?_⟩
@@ -129,11 +131,11 @@ theorem triple_u32_spec_sp
     (Frame.triple_conseq e _ _ hR _ _ (fun _ _ h => h)
       (Frame.triple_add_unsigned_sp (frame := triple_u32.frame) e _ .u32
         ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩
-        a' a' rfl ?_) ?_)
+        a' a' rfl (by decide) ?_) ?_)
     (Frame.triple_conseq e hR _ _ _ _ (fun _ _ h => h)
       (Frame.triple_add_unsigned_sp (frame := triple_u32.frame) e hR .u32
         ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩
-        (2 * a') a' rfl (fun regs st h => ⟨h.1, h.2.1⟩)) ?_)
+        (2 * a') a' rfl (by decide) (fun regs st h => ⟨h.1, h.2.1⟩)) ?_)
   · rintro regs st ⟨args, rfl, rfl, ha, -⟩
     exact ⟨by simpa [Fn.Exec.enter] using ha, by simpa [Fn.Exec.enter] using ha⟩
   · rintro regs' st ⟨regs, sum, ovf, s, o, ⟨args, rfl, rfl, ha, hlt⟩, rfl, hs, -, hsum⟩
@@ -169,13 +171,14 @@ theorem triple_u32_ahalts
       regs[(⟨2, by decide⟩ : Fin triple_u32.frame.vars.length)].Holds Ty.u32 x ∧
       regs[(⟨0, by decide⟩ : Fin triple_u32.frame.vars.length)].Holds Ty.u32 y
   refine Frame.ahalts_cons e _ hR2 _ _
-    (Frame.ahalts_add_unsigned e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ rfl ?_)
+    (Frame.ahalts_add_unsigned e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ rfl
+      (by decide) ?_)
     (Frame.triple_conseq e _ _ hR2 _ _ ?_
       (Frame.triple_add_unsigned_wp (frame := triple_u32.frame) e hR2 .u32
-        ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ rfl)
+        ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ rfl (by decide))
       (fun _ _ h => h))
     (Frame.ahalts_add_unsigned e hR2 .u32 ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩ rfl
-      (fun regs st h => h))
+      (by decide) (fun regs st h => h))
   · rintro regs st ⟨args, rfl, rfl, ha, -⟩
     exact ⟨a', a', by simpa [Fn.Exec.enter] using ha, by simpa [Fn.Exec.enter] using ha⟩
   · rintro regs st ⟨args, rfl, rfl, ha, -⟩
