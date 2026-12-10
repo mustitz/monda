@@ -11,8 +11,8 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Proved: unsigned `add` is addition on `Nat`
 - Old `Tick` with rules `add`, `allocOk`, `allocNull`, `load`, `store`
 - `Signature`, `Frame`, `Stmt`, `Fn.Raw`/`Fn` in `Machine.lean`: instruction signatures, function frame/body, well-formedness via `decide`
-- Example: `Examples/Double_Gen.lean` — `double_u32`, `double_u32_pre`, `double_u32_correct` and `double_u32_total` (both proved)
-- Example: `Examples/Triple_Gen.lean` — `triple_u32`, `triple_u32_pre`, `triple_u32_correct` and `triple_u32_total` (both proved)
+- Example: `Examples/Double_Gen.lean` — `double_u32` with `double_u32_pre` as `Fn.Pre`; `double_u32_spec_wp`, `double_u32_spec_sp`, `double_u32_ahalts` proved; `double_u32_total_via_wp` and `double_u32_correct_via_wp` derived from the triple
+- Example: `Examples/Triple_Gen.lean` — same shape as `Double_Gen.lean`, for `triple_u32` (two sequenced `add` instructions)
 - Partial triples and separate `AHalts` for frames and functions; total from both
 
 ## Next steps
