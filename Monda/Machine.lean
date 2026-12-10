@@ -748,6 +748,46 @@ def Frame.AHalts
     ∃ regs' st', Frame.Run e body regs st regs' st'
 
 
+theorem Frame.ahalts_nil
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
+:
+  Frame.AHalts e P []
+:= by
+  intro regs st hP
+  exact ⟨regs, st, Frame.Run.nil⟩
+
+
+theorem Frame.ahalts_cons
+  (e : Endian) {frame : Frame} (P R : Frame.Assert frame)
+  (s : Stmt frame) (body : List (Stmt frame))
+:
+  Frame.AHalts e P [s] →
+  Frame.Triple e P [s] R →
+  Frame.AHalts e R body →
+  Frame.AHalts e P (s :: body)
+:= by
+  intro hAHaltsS hTripleS hAHaltsBody regs st hP
+  obtain ⟨regs₁, st₁, hrunS⟩ := hAHaltsS regs st hP
+  cases hrunS with
+  | cons htick hrunNil =>
+    cases hrunNil
+    have hR := hTripleS regs st hP _ _ (Frame.Run.cons htick Frame.Run.nil)
+    obtain ⟨regs', st', hrunBody⟩ := hAHaltsBody _ _ hR
+    exact ⟨regs', st', Frame.Run.cons htick hrunBody⟩
+
+
+theorem Frame.ahalts_conseq
+  (e : Endian) {frame : Frame} (P P' : Frame.Assert frame)
+  (body : List (Stmt frame))
+:
+  (∀ regs st, P regs st → P' regs st) →
+  Frame.AHalts e P' body →
+  Frame.AHalts e P body
+:= by
+  intro hPP' hAHalts regs st hP
+  exact hAHalts regs st (hPP' regs st hP)
+
+
 theorem Frame.triple_nil
   (e : Endian) {frame : Frame} (P Q : Frame.Assert frame)
 :
@@ -1131,6 +1171,19 @@ theorem Frame.run_cons
     apply Frame.run_cons_intro
     . exact htick
     . exact hrun
+
+theorem Frame.ahalts_add_unsigned
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
+  (t : Ty) (i j k l : Fin frame.vars.length)
+  (hu : t.f = .unsigned)
+  (hpre : ∀ regs st, P regs st → ∃ x y, regs[i].Holds t x ∧ regs[j].Holds t y)
+:
+  Frame.AHalts e P [⟨.add, t, [i, j], [k, l]⟩]
+:= by
+  intro regs st hP
+  obtain ⟨x, y, hx, hy⟩ := hpre regs st hP
+  obtain ⟨sum, ovf, s, o, htick, hs, ho, hsum⟩ := Tick.add_unsigned_exists hu hx hy
+  exact ⟨_, _, Frame.Run.cons htick Frame.Run.nil⟩
 
 theorem Frame.triple_add_unsigned_wp
   (e : Endian) {frame : Frame} (Q : Frame.Assert frame)
