@@ -864,6 +864,9 @@ where
     regs'[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
 
 
+abbrev Fn.Pre (f : Fn) : Type :=
+  Vector Register f.frame.args.length → State → Prop
+
 def Fn.Triple
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
