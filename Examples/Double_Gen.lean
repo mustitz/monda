@@ -127,19 +127,10 @@ theorem double_u32_total_via_wp
   (e : Endian) (st : State) (a : Register) (a' : Nat)
 :
   double_u32_pre a a' →
-  ∃ b st',
-    double_u32.Exec e #v[a] st #v[b] st' ∧
-    b.Holds .u32 (2 * a')
-:= by
-  intro hpre
-  obtain ⟨rets, st', hexec⟩ := double_u32_ahalts e a' #v[a] st hpre
-  have hr : rets = #v[rets[0]] := by
-    ext i hi
-    have h1 : double_u32.frame.rets.length = 1 := rfl
-    obtain rfl : i = 0 := by omega
-    rfl
-  refine ⟨rets[0], st', ?_, double_u32_spec_wp e a' #v[a] st hpre rets st' hexec⟩
-  rwa [← hr]
+  ∃ rets st',
+    double_u32.Exec e #v[a] st rets st' ∧
+    rets[0].Holds .u32 (2 * a')
+:= Fn.total_of_triple_ahalts e double_u32 _ _ (double_u32_spec_wp e a') (double_u32_ahalts e a') #v[a] st
 
 theorem double_u32_correct_via_wp
   (e : Endian) (st st' : State) (a b : Register) (a' : Nat)

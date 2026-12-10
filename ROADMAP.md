@@ -13,7 +13,7 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - `Signature`, `Frame`, `Stmt`, `Fn.Raw`/`Fn` in `Machine.lean`: instruction signatures, function frame/body, well-formedness via `decide`
 - Example: `Examples/Double_Gen.lean` — `double_u32`, `double_u32_pre`, `double_u32_correct` and `double_u32_total` (both proved)
 - Example: `Examples/Triple_Gen.lean` — `triple_u32`, `triple_u32_pre`, `triple_u32_correct` and `triple_u32_total` (both proved)
-- Proved: `Register.add_unsigned`, `Frame.run_singleton` and `Frame.run_cons` (and `_inv`/`_intro` for both)
+- Partial triples and separate `AHalts` for frames and functions; total from both
 
 ## Next steps
 

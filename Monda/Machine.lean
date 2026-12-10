@@ -909,6 +909,20 @@ theorem Fn.triple_of_body
   exact hFrameTriple (Vector.ofFn (Fn.Exec.enter f args)) st ⟨args, rfl, hP⟩ regs' st' hrun
 
 
+theorem Fn.total_of_triple_ahalts
+  (e : Endian) (f : Fn)
+  (P : Vector Register f.frame.args.length → State → Prop)
+  (Q : Vector Register f.frame.rets.length → State → Prop)
+  (hTriple : Fn.Triple e f P Q)
+  (hAHalts : Fn.AHalts e f P)
+:
+  ∀ args st, P args st → ∃ rets st', f.Exec e args st rets st' ∧ Q rets st'
+:= by
+  intro args st hP
+  obtain ⟨rets, st', hexec⟩ := hAHalts args st hP
+  exact ⟨rets, st', hexec, hTriple args st hP rets st' hexec⟩
+
+
 syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
 
 macro_rules
