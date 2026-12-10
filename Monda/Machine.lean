@@ -872,6 +872,26 @@ def Fn.Triple
   ∀ args st, P args st →
     (∀ rets st', f.Exec e args st rets st' → Q rets st')
 
+def Fn.AHalts
+  (e : Endian) (f : Fn)
+  (P : Vector Register f.frame.args.length → State → Prop)
+: Prop :=
+  ∀ args st, P args st →
+    ∃ rets st', f.Exec e args st rets st'
+
+theorem Fn.ahalts_of_body
+  (e : Endian) (f : Fn)
+  (P : Vector Register f.frame.args.length → State → Prop)
+:
+  Frame.AHalts e
+    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.Exec.enter f args) ∧ P args st)
+    f.body →
+  Fn.AHalts e f P
+:= by
+  intro hFrameAHalts args st hP
+  obtain ⟨regs', st', hrun⟩ := hFrameAHalts (Vector.ofFn (Fn.Exec.enter f args)) st ⟨args, rfl, hP⟩
+  exact ⟨Vector.ofFn (Fn.Exec.leave f regs'), st', regs', hrun, rfl⟩
+
 theorem Fn.triple_of_body
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)

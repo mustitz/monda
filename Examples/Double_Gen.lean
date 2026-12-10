@@ -113,6 +113,34 @@ theorem double_u32_spec_sp
     rw [hseq] at hs
     exact hs
 
+theorem double_u32_ahalts
+  (e : Endian) (a' : Nat)
+:
+  Fn.AHalts e double_u32 (fun args _ => double_u32_pre args[0] a')
+:= by
+  apply Fn.ahalts_of_body
+  apply Frame.ahalts_add_unsigned e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩ rfl
+  rintro regs st ⟨args, rfl, ha, hlt⟩
+  exact ⟨a', a', by simpa [Fn.Exec.enter] using ha, by simpa [Fn.Exec.enter] using ha⟩
+
+theorem double_u32_total_via_wp
+  (e : Endian) (st : State) (a : Register) (a' : Nat)
+:
+  double_u32_pre a a' →
+  ∃ b st',
+    double_u32.Exec e #v[a] st #v[b] st' ∧
+    b.Holds .u32 (2 * a')
+:= by
+  intro hpre
+  obtain ⟨rets, st', hexec⟩ := double_u32_ahalts e a' #v[a] st hpre
+  have hr : rets = #v[rets[0]] := by
+    ext i hi
+    have h1 : double_u32.frame.rets.length = 1 := rfl
+    obtain rfl : i = 0 := by omega
+    rfl
+  refine ⟨rets[0], st', ?_, double_u32_spec_wp e a' #v[a] st hpre rets st' hexec⟩
+  rwa [← hr]
+
 theorem double_u32_correct_via_wp
   (e : Endian) (st st' : State) (a b : Register) (a' : Nat)
 :
