@@ -120,24 +120,6 @@ theorem double_u32_correct_via_wp
   double_u32.Exec e #v[a] st #v[b] st' →
   b.Holds .u32 (2 * a')
 := fun hpre hexec =>
-  (double_u32_spec_wp e a' #v[a] st hpre).2 #v[b] st' hexec
-
-theorem double_u32_total_via_wp
-  (e : Endian) (st : State) (a : Register) (a' : Nat)
-:
-  double_u32_pre a a' →
-  ∃ b st',
-    double_u32.Exec e #v[a] st #v[b] st' ∧
-    b.Holds .u32 (2 * a')
-:= by
-  intro hpre
-  obtain ⟨⟨rets, st', hexec⟩, hQ⟩ := double_u32_spec_wp e a' #v[a] st hpre
-  have hr : rets = #v[rets[0]] := by
-    ext i hi
-    have h1 : double_u32.frame.rets.length = 1 := rfl
-    obtain rfl : i = 0 := by omega
-    rfl
-  refine ⟨rets[0], st', ?_, hQ _ _ hexec⟩
-  rwa [← hr]
+  double_u32_spec_wp e a' #v[a] st hpre #v[b] st' hexec
 
 end Monda
