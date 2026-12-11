@@ -217,6 +217,25 @@ def Register.Holds (r : Register) (t : Ty) (n : Nat) : Prop :=
   r.ty = t ∧ r.grains.toNat = some n
 
 
+def SameTypes (tys : List Ty) (regs : Vector Register tys.length) : Prop :=
+  ∀ i : Fin tys.length, regs[i].ty = tys[i]
+
+
+theorem SameTypes.pair
+  {t : Ty} {first second : Register}
+  (hFirst : first.ty = t) (hSecond : second.ty = t)
+:
+  SameTypes [t, t] #v[first, second]
+:= by
+  intro i
+  match i with
+  | ⟨0, _⟩ => exact hFirst
+  | ⟨1, _⟩ => exact hSecond
+  | ⟨_ + 2, hBound⟩ =>
+    simp only [List.length_cons, List.length_nil] at hBound
+    omega
+
+
 /-- Truthiness in `ite`: a set flag. Anything else is false. -/
 
 def Register.truthy : Register → Bool
@@ -281,14 +300,21 @@ where
       | _, _ => (Grains.poison (n+1), carry, true)
 
 
-def Register.add
-  {w : Width} {f : Facet} (r₁ r₂ : Register)
-  (hw₁ : r₁.ty.w = w) (hw₂ : r₂.ty.w = w) (_ : r₁.ty.f = f) (_ : r₂.ty.f = f)
+def Register.add (t : Ty) (r₁ r₂ : Register) (hTy₁ : r₁.ty = t) (hTy₂ : r₂.ty = t)
 : Register × Register :=
-  let g₁ : Grains w.size := hw₁ ▸ r₁.grains
-  let g₂ : Grains w.size := hw₂ ▸ r₂.grains
-  let (sumGrains, ovfGrains) := Grains.add f g₁ g₂
-  (mkReg w f sumGrains, mkReg w f ovfGrains)
+  let g₁ : Grains t.w.size := hTy₁ ▸ r₁.grains
+  let g₂ : Grains t.w.size := hTy₂ ▸ r₂.grains
+  let (sumGrains, ovfGrains) := Grains.add t.f g₁ g₂
+  (mkReg t.w t.f sumGrains, mkReg t.w t.f ovfGrains)
+
+
+theorem Register.add_types
+  (t : Ty) (r₁ r₂ : Register)
+  (hTy₁ : r₁.ty = t) (hTy₂ : r₂.ty = t)
+:
+  (Register.add t r₁ r₂ hTy₁ hTy₂).1.ty = t ∧
+  (Register.add t r₁ r₂ hTy₁ hTy₂).2.ty = t
+:= ⟨rfl, rfl⟩
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -536,6 +562,29 @@ def setBlockAt (st : State) (p : Pointer) (block : HeapBlock) : State :=
   | .heap b => st.updateBlock b (some block)
 
 
+inductive Stop
+  | ub
+  | fuel
+  deriving Repr, DecidableEq
+
+
+abbrev VM := ExceptT Stop (StateM State)
+
+
+def VM.run {α : Type} (m : VM α) (st : State) : Except Stop α × State :=
+  (ExceptT.run m).run st
+
+
+theorem VM.run_bind {α β : Type} (action : VM α) (continuation : α → VM β) (st : State) :
+  (action >>= continuation).run st = match action.run st with
+    | (.ok value, st₁) => (continuation value).run st₁
+    | (.error stop, st₁) => (.error stop, st₁)
+:= by
+  simp only [VM.run, ExceptT.run_bind, StateT.run_bind]
+  obtain ⟨result, st₁⟩ := StateT.run (ExceptT.run action) st
+  cases result <;> rfl
+
+
 /-- Instructions of the machine. -/
 
 inductive Instruction
@@ -564,81 +613,27 @@ def Instruction.signature : Instruction → Signature
   | .add => Signature.add
 
 
-/-- One step of the machine: an instruction takes `k` register values and
-state and gives `m` result registers and new state. A relation, not a
-function: `alloc` may return a pointer or null, both are valid runs. One
-rule per instruction fixes its `k` and `m`, written next. `e` is the
-machine's byte order; it does not change during a run. -/
-
-inductive Tick (e : Endian) : {k m : Nat} →
-  Instruction → Vector Register k → State → Vector Register m → State → Prop
-
-  -- add (a, b) : (sum, overflow), state is not affected
-  | add {st : State} {w : Width} {f : Facet} {r₁ r₂ sum overflow : Register}
-      (hw₁ : r₁.ty.w = w) (hw₂ : r₂.ty.w = w) (hws : sum.ty.w = w) (hwo : overflow.ty.w = w)
-      (hf₁ : r₁.ty.f = f) (hf₂ : r₂.ty.f = f) (hfs : sum.ty.f = f) (hfo : overflow.ty.f = f)
-      (hr : f ≠ .raw) :
-    Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, overflow) →
-    Tick e .add #v[r₁, r₂] st #v[sum, overflow] st
-
-  -- alloc (size) : pointer, a fresh block filled with poison; zeroing it
-  -- out is a separate memset
-  | allocOk {st : State} {n : BitVec ADDR_BITS} :
-    Tick e .alloc
-      #v[mkReg .sz .unsigned n.toNat] st
-      #v[mkReg .sz .raw (⟨.heap (st.alloc n.toNat).2, 0⟩ : Pointer)] (st.alloc n.toNat).1
-
-  -- alloc (size) : null, out of memory, size=0 never fails
-  | allocNull {st : State} {n : BitVec ADDR_BITS} :
-    n ≠ 0 →
-    Tick e .alloc #v[mkReg .sz .unsigned n.toNat] st #v[mkReg .sz .raw Pointer.null] st
-
-  -- load w f (ptr) : value, w.size grains starting at ptr, poison copied
-  -- as is; state is not affected
-  | load {st : State} {p : Pointer} {w : Width} {f : Facet} {block : HeapBlock} :
-    st.blockAt p block →
-    inbound (p + w.size) block →
-    aligned p w →
-    Tick e .load
-      #v[mkReg .sz .raw p] st
-      #v[loadVal e p w f block] st
-
-  -- store (ptr, value) : (), w.size grains at ptr replaced, poison
-  -- written as is
-  | store {st : State} {p : Pointer} {w : Width} {f : Facet}
-      {regGrains : Grains w.size} {block : HeapBlock} :
-    st.blockAt p block →
-    inbound (p + w.size) block →
-    aligned p w →
-    Tick e .store
-      #v[mkReg .sz .raw p, mkReg w f regGrains] st
-      #v[] (setBlockAt st p (storeVal e p w regGrains block))
+def Instruction.plan.add (t : Ty)
+  (inps : Vector Register 2) (hInpTypes : SameTypes [t, t] inps)
+: VM { outs : Vector Register 2 // SameTypes [t, t] outs } :=
+  let hFirst  := hInpTypes ⟨0, by simp⟩
+  let hSecond := hInpTypes ⟨1, by simp⟩
+  let result  := Register.add t inps[0] inps[1] hFirst hSecond
+  have hResultTypes := Register.add_types t inps[0] inps[1] hFirst hSecond
+  have hOutTypes : SameTypes [t, t] #v[result.1, result.2] :=
+    SameTypes.pair hResultTypes.1 hResultTypes.2
+  pure ⟨#v[result.1, result.2], hOutTypes⟩
 
 
-theorem Tick.add_iff
-  {e : Endian} {w : Width} {f : Facet} {r₁ r₂ : Register} {outs : Vector Register 2} {st st' : State}
-  (hw₁ : r₁.ty.w = w) (hw₂ : r₂.ty.w = w) (hf₁ : r₁.ty.f = f) (hf₂ : r₂.ty.f = f) (hr : f ≠ .raw)
-:
-  Tick e .add #v[r₁, r₂] st outs st' ↔
-    ∃ sum ovf, outs = #v[sum, ovf] ∧ Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, ovf) ∧ st' = st
-:= by
-  constructor
-  · intro h
-    cases h with
-    | @add _ w' f' _ _ sum ov hw₁' hw₂' hws hwo hf₁' hf₂' hfs hfo hr' heq =>
-      have hw : w' = w := hw₁'.symm.trans hw₁
-      have hf : f' = f := hf₁'.symm.trans hf₁
-      subst hw
-      subst hf
-      exact ⟨sum, ov, rfl, heq, rfl⟩
-  · rintro ⟨sum, ovf, rfl, heq, rfl⟩
-    have heq1 : sum = (Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂).1 := (congrArg Prod.fst heq).symm
-    have heq2 : ovf = (Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂).2 := (congrArg Prod.snd heq).symm
-    have hws : sum.ty.w = w := heq1 ▸ rfl
-    have hwo : ovf.ty.w = w := heq2 ▸ rfl
-    have hfs : sum.ty.f = f := heq1 ▸ rfl
-    have hfo : ovf.ty.f = f := heq2 ▸ rfl
-    exact Tick.add hw₁ hw₂ hws hwo hf₁ hf₂ hfs hfo hr heq
+def Instruction.plan (_e : Endian)
+  (instr : Instruction) (params : instr.signature.Params)
+  (inps : Vector Register (instr.signature.ins params).length)
+  (hInpTypes : SameTypes (instr.signature.ins params) inps)
+: VM { outs : Vector Register (instr.signature.outs params).length //
+       SameTypes (instr.signature.outs params) outs } :=
+  match instr, params, inps, hInpTypes with
+  | .add, t, inps, hInpTypes => Instruction.plan.add t inps hInpTypes
+  | _,    _, _,    _         => throw .ub
 
 
 structure Frame where
@@ -727,117 +722,230 @@ def Frame.scatter {frame : Frame} (regs : Vector Register frame.vars.length)
       have hbeq : (k == j) = false := beq_eq_false_iff_ne.mpr (Ne.symm heq)
       simp [List.idxOf_cons, hbeq, Nat.add_comm]
 
-inductive Frame.Run (e : Endian) {frame : Frame} :
-  List (Stmt frame) → Vector Register frame.vars.length → State →
-  Vector Register frame.vars.length → State → Prop
-
-  | nil {regs : Vector Register frame.vars.length} {st : State} :
-    Frame.Run e [] regs st regs st
-
-  | cons {s : Stmt frame} {body : List (Stmt frame)}
-      {regs regs' : Vector Register frame.vars.length} {st st₁ st' : State}
-      {outs : Vector Register s.outs.length} :
-    Tick e s.instr (Frame.gather regs s.ins) st outs st₁ →
-    Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st' →
-    Frame.Run e (s :: body) regs st regs' st'
-
+theorem Frame.scatter_sameTypes {frame : Frame}
+  (regs : Vector Register frame.vars.length)
+  (ix : List (Fin frame.vars.length))
+  (vals : Vector Register ix.length)
+  (hRegs : SameTypes frame.vars regs)
+  (hVals : ∀ i : Fin ix.length, vals[i].ty = frame.vars[ix[i]])
+: SameTypes frame.vars (Frame.scatter regs ix vals)
+:= by
+  induction ix generalizing regs with
+  | nil => exact hRegs
+  | cons k ix ih =>
+    unfold Frame.scatter
+    apply ih (regs.set k.val vals[0] k.isLt) vals.tail
+    · intro j
+      by_cases heq : j = k
+      · have hset : (regs.set k.val vals[0] k.isLt)[j] = vals[0] := by
+          simp only [heq]; exact Vector.getElem_set_self k.isLt
+        rw [hset, heq]
+        simpa using hVals ⟨0, Nat.succ_pos _⟩
+      · have hset : (regs.set k.val vals[0] k.isLt)[j] = regs[j] :=
+          Vector.getElem_set_ne k.isLt j.isLt (Fin.val_ne_of_ne (fun h => heq h.symm))
+        rw [hset]
+        exact hRegs j
+    · intro i
+      simpa [Fin.succ, Nat.add_comm] using hVals i.succ
 
 abbrev Frame.Assert (frame : Frame) : Type := Vector Register frame.vars.length → State → Prop
 
-def Frame.Triple
+
+theorem Stmt.outs_length {frame : Frame} (s : Stmt frame) :
+    (s.instr.signature.outs s.params).length = s.outs.length := by
+  simpa using (congrArg List.length s.property.same_outs).symm
+
+
+theorem Stmt.outs_types {frame : Frame} (s : Stmt frame)
+  (outs : Vector Register (s.instr.signature.outs s.params).length)
+  (hOutTypes : SameTypes (s.instr.signature.outs s.params) outs)
+: ∀ i : Fin s.outs.length,
+    (outs.cast s.outs_length)[i].ty
+      = frame.vars[s.outs[i]]
+:= by
+  intro i
+  have hOutsLenEq := s.outs_length.symm
+  have hIdxLt : i.val < (s.instr.signature.outs s.params).length := by omega
+  have hOutTy := hOutTypes ⟨i.val, hIdxLt⟩
+  have hCast : (outs.cast s.outs_length)[i] = _ :=
+    Vector.getElem_cast i.isLt
+  rw [hCast]
+  have hMap : (s.outs.map frame.vars.get)[i.val]'(by simp) = frame.vars[s.outs[i.val]] :=
+    List.getElem_map frame.vars.get
+  have hMapElemEq := List.getElem_of_eq s.property.same_outs (i := i.val) (by simp)
+  simpa [hMapElemEq.symm.trans hMap] using hOutTy
+
+
+theorem Stmt.inps_length {frame : Frame} (s : Stmt frame) :
+    s.ins.length = (s.instr.signature.ins s.params).length := by
+  simpa using congrArg List.length s.property.same_inps
+
+
+theorem Stmt.inps_types {frame : Frame} (s : Stmt frame)
+  (regs : Vector Register frame.vars.length)
+  (hTypes : SameTypes frame.vars regs)
+: SameTypes (s.instr.signature.ins s.params) ((Frame.gather regs s.ins).cast s.inps_length)
+:= by
+  intro i
+  have hCast : ((Frame.gather regs s.ins).cast s.inps_length)[i] = _ :=
+    Vector.getElem_cast i.isLt
+  rw [hCast]
+  have hIdxLt : (i : Nat) < s.ins.length := by
+    have hLenEq := s.inps_length
+    have hIdxSig := i.isLt
+    omega
+  have hGather : (Frame.gather regs s.ins)[(i : Nat)]'hIdxLt
+      = regs[s.ins[(i : Nat)]'hIdxLt] := by
+    simp [Frame.gather, Vector.getElem_ofFn]
+  rw [hGather]
+  have hRegTy := hTypes (s.ins[(i : Nat)]'hIdxLt)
+  have hMap : (s.ins.map frame.vars.get)[(i : Nat)]'(by simpa using hIdxLt)
+      = frame.vars[s.ins[(i : Nat)]'hIdxLt] :=
+    List.getElem_map frame.vars.get
+  have hMapElemEq := List.getElem_of_eq s.property.same_inps (i := (i : Nat)) (by simpa using hIdxLt)
+  simpa [hMap.symm.trans hMapElemEq] using hRegTy
+
+
+def Stmt.plan
+  (e : Endian) {frame : Frame} (s : Stmt frame)
+  (regs : Vector Register frame.vars.length)
+  (hTypes : SameTypes frame.vars regs)
+: VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } := do
+  let inps := (Frame.gather regs s.ins).cast s.inps_length
+  let ⟨outs, hOutTypes⟩ ← Instruction.plan e s.instr s.params inps (s.inps_types regs hTypes)
+  have hOutFrameTypes := s.outs_types outs hOutTypes
+  let outs := outs.cast s.outs_length
+  pure ⟨Frame.scatter regs s.outs outs,
+    Frame.scatter_sameTypes regs s.outs outs hTypes hOutFrameTypes⟩
+
+
+def plan
+  (e : Endian) {frame : Frame}
+  (body : List $ Stmt frame)
+  (regs : Vector Register frame.vars.length)
+  (hTypes : SameTypes frame.vars regs)
+: VM (Vector Register frame.vars.length) :=
+  match body with
+  | [] => pure regs
+  | s :: rest => do
+    let regs₁ ← s.plan e regs hTypes
+    plan e rest regs₁.val regs₁.property
+
+
+def Body.Triple
   (e : Endian) {frame : Frame}
   (P : Frame.Assert frame) (body : List (Stmt frame)) (Q : Frame.Assert frame)
 : Prop :=
-  ∀ regs st, P regs st →
-    (∀ regs' st', Frame.Run e body regs st regs' st' → Q regs' st')
+  ∀ regs (hTypes : SameTypes frame.vars regs) st, P regs st →
+    (∀ regs' st', (plan e body regs hTypes).run st = (.ok regs', st') → Q regs' st')
 
 
-def Frame.AHalts
+def Body.AHalts
   (e : Endian) {frame : Frame}
   (P : Frame.Assert frame) (body : List (Stmt frame))
 : Prop :=
-  ∀ regs st, P regs st →
-    ∃ regs' st', Frame.Run e body regs st regs' st'
+  ∀ regs (hTypes : SameTypes frame.vars regs) st, P regs st →
+    ∃ regs' st', (plan e body regs hTypes).run st = (.ok regs', st')
 
 
-theorem Frame.ahalts_nil
+theorem Body.ahalts_nil
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
 :
-  Frame.AHalts e P []
+  Body.AHalts e P []
 := by
-  intro regs st hP
-  exact ⟨regs, st, Frame.Run.nil⟩
+  intro regs hTypes st hP
+  exact ⟨regs, st, rfl⟩
 
 
-theorem Frame.ahalts_cons
+theorem Body.ahalts_cons
   (e : Endian) {frame : Frame} (P R : Frame.Assert frame)
   (s : Stmt frame) (body : List (Stmt frame))
 :
-  Frame.AHalts e P [s] →
-  Frame.Triple e P [s] R →
-  Frame.AHalts e R body →
-  Frame.AHalts e P (s :: body)
+  Body.AHalts e P [s] →
+  Body.Triple e P [s] R →
+  Body.AHalts e R body →
+  Body.AHalts e P (s :: body)
 := by
-  intro hAHaltsS hTripleS hAHaltsBody regs st hP
-  obtain ⟨regs₁, st₁, hrunS⟩ := hAHaltsS regs st hP
-  cases hrunS with
-  | cons htick hrunNil =>
-    cases hrunNil
-    have hR := hTripleS regs st hP _ _ (Frame.Run.cons htick Frame.Run.nil)
-    obtain ⟨regs', st', hrunBody⟩ := hAHaltsBody _ _ hR
-    exact ⟨regs', st', Frame.Run.cons htick hrunBody⟩
+  intro hAHalts1 hPR hAHalts2 regs hTypes st hP
+  rcases hStep : (s.plan e regs hTypes).run st with ⟨stepResult, st₁⟩
+  cases stepResult with
+  | ok regs₁ =>
+    have hSingletonRun : (plan e [s] regs hTypes).run st = (.ok regs₁.val, st₁) := by
+      simp only [plan, VM.run_bind, hStep]
+      rfl
+    have hR := hPR regs hTypes st hP regs₁.val st₁ hSingletonRun
+    obtain ⟨regs', st', hrun2⟩ := hAHalts2 regs₁.val regs₁.property st₁ hR
+    refine ⟨regs', st', ?_⟩
+    simp only [plan, VM.run_bind, hStep]
+    exact hrun2
+  | error stop =>
+    exfalso
+    obtain ⟨regs₁', st₁', hrun1⟩ := hAHalts1 regs hTypes st hP
+    have hErrorRun : (plan e [s] regs hTypes).run st = (.error stop, st₁) := by
+      simp only [plan, VM.run_bind, hStep]
+    rw [hErrorRun] at hrun1
+    simp at hrun1
 
 
-theorem Frame.ahalts_conseq
+theorem Body.ahalts_conseq
   (e : Endian) {frame : Frame} (P P' : Frame.Assert frame)
   (body : List (Stmt frame))
 :
   (∀ regs st, P regs st → P' regs st) →
-  Frame.AHalts e P' body →
-  Frame.AHalts e P body
+  Body.AHalts e P' body →
+  Body.AHalts e P body
 := by
-  intro hPP' hAHalts regs st hP
-  exact hAHalts regs st (hPP' regs st hP)
+  intro hPP' hAHalts regs hTypes st hP
+  exact hAHalts regs hTypes st (hPP' regs st hP)
 
 
-theorem Frame.triple_nil
+theorem Body.triple_nil
   (e : Endian) {frame : Frame} (P Q : Frame.Assert frame)
 :
   (∀ regs st, P regs st → Q regs st) →
-  Frame.Triple e P [] Q
+  Body.Triple e P [] Q
 := by
-  intro hPQ regs st hP
-  intro regs' st' hrun
-  cases hrun
+  intro hPQ regs hTypes st hP regs' st' hrun
+  simp [plan, VM.run] at hrun
+  obtain ⟨rfl, rfl⟩ := hrun
   exact hPQ regs st hP
 
-theorem Frame.triple_cons
+theorem Body.triple_cons
   (e : Endian) {frame : Frame} (P R Q : Frame.Assert frame)
   (s : Stmt frame) (body : List (Stmt frame))
 :
-  Frame.Triple e P [s] R →
-  Frame.Triple e R body Q →
-  Frame.Triple e P (s :: body) Q
+  Body.Triple e P [s] R →
+  Body.Triple e R body Q →
+  Body.Triple e P (s :: body) Q
 := by
-  intro hTripleS hTripleBody regs st hP
-  intro regs' st' hrun
-  cases hrun with
-  | cons htick hrunBody =>
-    have hR' := hTripleS regs st hP _ _ (Frame.Run.cons htick Frame.Run.nil)
-    exact hTripleBody _ _ hR' regs' st' hrunBody
+  intro hPR hRQ regs hTypes st hP regs' st' hrun
+  simp only [plan] at hrun
+  rw [VM.run_bind] at hrun
+  rcases hStep : (s.plan e regs hTypes).run st with ⟨stepResult, st₁⟩
+  cases stepResult with
+  | ok regs₁ =>
+    rw [hStep] at hrun
+    have hSingletonRun : (plan e [s] regs hTypes).run st = (.ok regs₁.val, st₁) := by
+      simp only [plan, VM.run_bind, hStep]
+      rfl
+    have hR := hPR regs hTypes st hP regs₁.val st₁ hSingletonRun
+    exact hRQ regs₁.val regs₁.property st₁ hR regs' st' hrun
+  | error stop =>
+    rw [hStep] at hrun
+    simp at hrun
 
-theorem Frame.triple_conseq
+theorem Body.triple_conseq
   (e : Endian) {frame : Frame} (P P' Q Q' : Frame.Assert frame)
   (body : List (Stmt frame))
 :
   (∀ regs st, P regs st → P' regs st) →
-  Frame.Triple e P' body Q' →
+  Body.Triple e P' body Q' →
   (∀ regs st, Q' regs st → Q regs st) →
-  Frame.Triple e P body Q
+  Body.Triple e P body Q
 := by
-  intro hPP' hTriple hQ'Q regs st hP
+  intro hPP' hTriple hQ'Q regs hTypes st hP
   intro regs' st' hrun
-  exact hQ'Q regs' st' (hTriple regs st (hPP' regs st hP) regs' st' hrun)
+  exact hQ'Q regs' st' (hTriple regs hTypes st (hPP' regs st hP) regs' st' hrun)
 
 structure Fn.Raw where
   frame : Frame
@@ -858,22 +966,47 @@ abbrev Fn.frame (f : Fn) : Frame := f.val.frame
 abbrev Fn.body (f : Fn) : List (Stmt f.frame) := f.val.body
 
 
-/-- Execution of a function body: `args` and `st` in, `rets` and `st'`
-out. A relation, like `Tick`. -/
+def Fn.enter (f : Fn) (args : Vector Register f.frame.args.length)
+  (i : Fin f.frame.vars.length) : Register :=
+  if h : i.val < f.frame.args.length
+    then args[i.val]
+    else mkReg f.frame.vars[i].w f.frame.vars[i].f Poison.mk
 
-def Fn.Exec (e : Endian) (f : Fn)
-  (args : Vector Register f.frame.args.length) (st : State)
-  (rets : Vector Register f.frame.rets.length) (st' : State) : Prop :=
-  ∃ regs',
-    Frame.Run e f.body (Vector.ofFn enter) st regs' st' ∧
-    rets = Vector.ofFn (leave regs')
-where
-  enter (i : Fin f.frame.vars.length) : Register :=
-    if h : i.val < f.frame.args.length
-      then args[i.val]
-      else mkReg f.frame.vars[i].w f.frame.vars[i].f Poison.mk
-  leave (regs' : Vector Register f.frame.vars.length) (i : Fin f.frame.rets.length) : Register :=
-    regs'[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
+def Fn.leave (f : Fn) (regs' : Vector Register f.frame.vars.length)
+  (i : Fin f.frame.rets.length) : Register :=
+  regs'[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
+
+
+theorem Fn.enter_types
+  (f : Fn)
+  (args : Vector Register f.frame.args.length)
+  (hArgTypes : SameTypes f.frame.args args)
+:
+  SameTypes f.frame.vars (Vector.ofFn (Fn.enter f args))
+:= by
+  intro i
+  simp only [Fin.getElem_fin, Vector.getElem_ofFn, Fin.eta]
+  unfold Fn.enter
+  by_cases hIsArg : i.val < f.frame.args.length
+  · simp only [hIsArg, dif_pos]
+    have hArgTy := hArgTypes ⟨i.val, hIsArg⟩
+    simp only [Fin.getElem_fin] at hArgTy
+    rw [hArgTy]
+    simp only [Frame.vars]
+    rw [List.getElem_append_left (by simp only [List.length_append]; omega)]
+    rw [List.getElem_append_left hIsArg]
+  · simp only [hIsArg]
+    rfl
+
+
+def Fn.plan
+  (e : Endian) (f : Fn)
+  (args : Vector Register f.frame.args.length)
+  (hArgTypes : SameTypes f.frame.args args)
+: VM (Vector Register f.frame.rets.length) := do
+  let regs := Vector.ofFn (Fn.enter f args)
+  let regs' ← Monda.plan e f.body regs (Fn.enter_types f args hArgTypes)
+  pure (Vector.ofFn (Fn.leave f regs'))
 
 
 abbrev Fn.Pre (f : Fn) : Type :=
@@ -884,44 +1017,63 @@ def Fn.Triple
   (P : Vector Register f.frame.args.length → State → Prop)
   (Q : Vector Register f.frame.rets.length → State → Prop)
 : Prop :=
-  ∀ args st, P args st →
-    (∀ rets st', f.Exec e args st rets st' → Q rets st')
+  ∀ args (hArgTypes : SameTypes f.frame.args args) st, P args st →
+    (∀ rets st', (f.plan e args hArgTypes).run st = (.ok rets, st') → Q rets st')
 
 def Fn.AHalts
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
 : Prop :=
-  ∀ args st, P args st →
-    ∃ rets st', f.Exec e args st rets st'
+  ∀ args (hArgTypes : SameTypes f.frame.args args) st, P args st →
+    ∃ rets st', (f.plan e args hArgTypes).run st = (.ok rets, st')
 
 theorem Fn.ahalts_of_body
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
 :
-  Frame.AHalts e
-    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.Exec.enter f args) ∧ P args st)
+  Body.AHalts e
+    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.enter f args) ∧ P args st)
     f.body →
   Fn.AHalts e f P
 := by
-  intro hFrameAHalts args st hP
-  obtain ⟨regs', st', hrun⟩ := hFrameAHalts (Vector.ofFn (Fn.Exec.enter f args)) st ⟨args, rfl, hP⟩
-  exact ⟨Vector.ofFn (Fn.Exec.leave f regs'), st', regs', hrun, rfl⟩
+  intro hFrameAHalts args hArgTypes st hP
+  have hTypes := Fn.enter_types f args hArgTypes
+  obtain ⟨regs', st', hrun⟩ := hFrameAHalts (Vector.ofFn (Fn.enter f args)) hTypes st ⟨args, rfl, hP⟩
+  refine ⟨Vector.ofFn (Fn.leave f regs'), st', ?_⟩
+  simp only [Fn.plan, VM.run_bind, hrun]
+  rfl
 
 theorem Fn.triple_of_body
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
   (Q : Vector Register f.frame.rets.length → State → Prop)
 :
-  Frame.Triple e
-    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.Exec.enter f args) ∧ P args st)
+  Body.Triple e
+    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.enter f args) ∧ P args st)
     f.body
-    (fun regs st => Q (Vector.ofFn (Fn.Exec.leave f regs)) st) →
+    (fun regs st => Q (Vector.ofFn (Fn.leave f regs)) st) →
   Fn.Triple e f P Q
 := by
-  intro hFrameTriple args st hP
-  intro rets st' hfexec
-  obtain ⟨regs', hrun, rfl⟩ := hfexec
-  exact hFrameTriple (Vector.ofFn (Fn.Exec.enter f args)) st ⟨args, rfl, hP⟩ regs' st' hrun
+  intro hFrameTriple args hArgTypes st hP rets st' hrun
+  have hTypes := Fn.enter_types f args hArgTypes
+  rcases hStep : (Monda.plan e f.body (Vector.ofFn (Fn.enter f args)) hTypes).run st
+    with ⟨stepResult, st₁⟩
+  cases stepResult with
+  | ok regs' =>
+    have hFullRun : (f.plan e args hArgTypes).run st = (.ok (Vector.ofFn (Fn.leave f regs')), st₁) := by
+      simp only [Fn.plan, VM.run_bind, hStep]
+      rfl
+    rw [hFullRun] at hrun
+    injection hrun with hv hst
+    injection hv with hv
+    subst hv
+    subst hst
+    exact hFrameTriple (Vector.ofFn (Fn.enter f args)) hTypes st ⟨args, rfl, hP⟩ regs' st₁ hStep
+  | error stop =>
+    have hFullRun : (f.plan e args hArgTypes).run st = (.error stop, st₁) := by
+      simp only [Fn.plan, VM.run_bind, hStep]
+    rw [hFullRun] at hrun
+    simp at hrun
 
 
 theorem Fn.total_of_triple_ahalts
@@ -931,11 +1083,12 @@ theorem Fn.total_of_triple_ahalts
   (hTriple : Fn.Triple e f P Q)
   (hAHalts : Fn.AHalts e f P)
 :
-  ∀ args st, P args st → ∃ rets st', f.Exec e args st rets st' ∧ Q rets st'
+  ∀ args (hArgTypes : SameTypes f.frame.args args) st, P args st →
+    ∃ rets st', (f.plan e args hArgTypes).run st = (.ok rets, st') ∧ Q rets st'
 := by
-  intro args st hP
-  obtain ⟨rets, st', hexec⟩ := hAHalts args st hP
-  exact ⟨rets, st', hexec, hTriple args st hP rets st' hexec⟩
+  intro args hArgTypes st hP
+  obtain ⟨rets, st', hrun⟩ := hAHalts args hArgTypes st hP
+  exact ⟨rets, st', hrun, hTriple args hArgTypes st hP rets st' hrun⟩
 
 
 syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
@@ -1069,206 +1222,91 @@ theorem Grains.add_unsigned_some
     simp
     omega
 
-theorem Grains.toNat_cast
-  {w₁ w₂ : Width} (h : w₁ = w₂) (g : Grains w₁.size) {k : Nat}
-: Grains.toNat g = some k → Grains.toNat (h ▸ g) = some k := by
-  subst h
-  exact id
-
 theorem Register.add_unsigned
   {t : Ty} {r₁ r₂ sum ovf : Register} {a b : Nat}
-  (hw₁ : r₁.ty.w = t.w) (hw₂ : r₂.ty.w = t.w)
-  (hf₁ : r₁.ty.f = t.f) (hf₂ : r₂.ty.f = t.f)
+  (hTy₁ : r₁.ty = t) (hTy₂ : r₂.ty = t)
   (hu : t.f = .unsigned)
-  (hv1 : r₁.grains.toNat = some a) (hv2 : r₂.grains.toNat = some b)
+  (hv₁ : r₁.grains.toNat = some a) (hv₂ : r₂.grains.toNat = some b)
 :
-  Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, ovf) →
+  Register.add t r₁ r₂ hTy₁ hTy₂ = (sum, ovf) →
   ∃ s o, sum.Holds t s ∧ ovf.Holds t o ∧ a + b = s + 256 ^ t.w.size * o
 := by
   intro heq
-  have hg1 := Grains.toNat_cast hw₁ r₁.grains hv1
-  have hg2 := Grains.toNat_cast hw₂ r₂.grains hv2
+  have hg₁ : Grains.toNat (hTy₁ ▸ r₁.grains) = some a := by subst hTy₁; exact hv₁
+  have hg₂ : Grains.toNat (hTy₂ ▸ r₂.grains) = some b := by subst hTy₂; exact hv₂
   have htu : (⟨t.w, Facet.unsigned⟩ : Ty) = t := by rw [← hu]
   simp only [Register.add, hu] at heq
   injection heq with hsum hovf
   subst hsum
   subst hovf
-  obtain ⟨s, o, hs', ho'⟩ := Grains.add_unsigned_some hg1 hg2
-  exact ⟨s, o, ⟨htu, hs'⟩, ⟨htu, ho'⟩, Grains.add_unsigned hg1 hg2 hs' ho'⟩
+  obtain ⟨s, o, hs', ho'⟩ := Grains.add_unsigned_some hg₁ hg₂
+  exact ⟨s, o, ⟨htu, hs'⟩, ⟨htu, ho'⟩, Grains.add_unsigned hg₁ hg₂ hs' ho'⟩
 
-theorem Tick.add_unsigned
-  {e : Endian} {t : Ty} {r₁ r₂ : Register} {x y : Nat} {outs : Vector Register 2} {st st' : State}
-  (hu : t.f = .unsigned) (h₁ : r₁.Holds t x) (h₂ : r₂.Holds t y)
+theorem plan_add
+  (e : Endian) {frame : Frame}
+  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length)
+  (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
+  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
+  (hTy₁ : regs[i₁].ty = t) (hTy₂ : regs[i₂].ty = t)
+  (st : State)
 :
-  Tick e .add #v[r₁, r₂] st outs st' →
-    ∃ sum ovf s o,
-      outs = #v[sum, ovf] ∧ sum.Holds t s ∧ ovf.Holds t o ∧
-      x + y = s + 256 ^ t.w.size * o ∧ st' = st
-:= by
-  intro htick
-  have hw₁ : r₁.ty.w = t.w := by rw [h₁.1]
-  have hw₂ : r₂.ty.w = t.w := by rw [h₂.1]
-  have hf₁ : r₁.ty.f = t.f := by rw [h₁.1]
-  have hf₂ : r₂.ty.f = t.f := by rw [h₂.1]
-  have hr : t.f ≠ .raw := by rw [hu]; decide
-  obtain ⟨sum, ovf, rfl, heq, rfl⟩ := (Tick.add_iff hw₁ hw₂ hf₁ hf₂ hr).mp htick
-  obtain ⟨s, o, hs, ho, hsum⟩ :=
-    Register.add_unsigned hw₁ hw₂ hf₁ hf₂ hu h₁.2 h₂.2 heq
-  exact ⟨sum, ovf, s, o, rfl, hs, ho, hsum, rfl⟩
+  (plan e [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩] regs hTypes).run st
+    = (.ok (Frame.scatter regs [i₃, i₄]
+        #v[(Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂).1,
+           (Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂).2]), st)
+:= rfl
 
-theorem Tick.add_unsigned_exists
-  {e : Endian} {t : Ty} {r₁ r₂ : Register} {x y : Nat} {st : State}
-  (hu : t.f = .unsigned) (h₁ : r₁.Holds t x) (h₂ : r₂.Holds t y)
-:
-  ∃ sum ovf s o,
-    Tick e .add #v[r₁, r₂] st #v[sum, ovf] st ∧
-    sum.Holds t s ∧ ovf.Holds t o ∧
-    x + y = s + 256 ^ t.w.size * o
-:= by
-  have hw₁ : r₁.ty.w = t.w := by rw [h₁.1]
-  have hw₂ : r₂.ty.w = t.w := by rw [h₂.1]
-  have hf₁ : r₁.ty.f = t.f := by rw [h₁.1]
-  have hf₂ : r₂.ty.f = t.f := by rw [h₂.1]
-  have hr : t.f ≠ .raw := by rw [hu]; decide
-  obtain ⟨sum, ovf, heq⟩ :
-      ∃ sum ovf, Register.add r₁ r₂ hw₁ hw₂ hf₁ hf₂ = (sum, ovf) := ⟨_, _, rfl⟩
-  have htick : Tick e .add #v[r₁, r₂] st #v[sum, ovf] st :=
-    (Tick.add_iff hw₁ hw₂ hf₁ hf₂ hr).mpr ⟨sum, ovf, rfl, heq, rfl⟩
-  obtain ⟨s, o, hs, ho, hsum⟩ :=
-    Register.add_unsigned hw₁ hw₂ hf₁ hf₂ hu h₁.2 h₂.2 heq
-  exact ⟨sum, ovf, s, o, htick, hs, ho, hsum⟩
-
-theorem Frame.run_singleton_inv
-  (e : Endian) {frame : Frame} (s : Stmt frame)
-  (regs regs' : Vector Register frame.vars.length) (st st' : State)
-:
-  Frame.Run e [s] regs st regs' st' →
-  ∃ outs : Vector Register s.outs.length,
-    Tick e s.instr (Frame.gather regs s.ins) st outs st' ∧
-    regs' = Frame.scatter regs s.outs outs
-:= by
-  intro h
-  cases h with
-  | cons htick hrun =>
-    cases hrun
-    exact ⟨_, htick, rfl⟩
-
-theorem Frame.run_singleton_intro
-  (e : Endian) {frame : Frame} (s : Stmt frame)
-  (regs : Vector Register frame.vars.length) (st st' : State)
-  (outs : Vector Register s.outs.length)
-:
-  Tick e s.instr (Frame.gather regs s.ins) st outs st' →
-  Frame.Run e [s] regs st (Frame.scatter regs s.outs outs) st'
-:= by
-  intro htick
-  exact Frame.Run.cons htick Frame.Run.nil
-
-theorem Frame.run_singleton
-  (e : Endian) {frame : Frame} (s : Stmt frame)
-  (regs regs' : Vector Register frame.vars.length) (st st' : State)
-:
-  Frame.Run e [s] regs st regs' st' ↔
-  ∃ outs : Vector Register s.outs.length,
-    Tick e s.instr (Frame.gather regs s.ins) st outs st' ∧
-    regs' = Frame.scatter regs s.outs outs
-:= by
-  constructor
-  . apply Frame.run_singleton_inv
-  . rintro ⟨outs, h, rfl⟩
-    apply Frame.run_singleton_intro
-    exact h
-
-theorem Frame.run_cons_inv
-  (e : Endian) {frame : Frame} (s : Stmt frame) (body : List (Stmt frame))
-  (regs regs' : Vector Register frame.vars.length) (st st' : State)
-:
-  Frame.Run e (s :: body) regs st regs' st' →
-  ∃ (outs : Vector Register s.outs.length) (st₁ : State),
-    Tick e s.instr (Frame.gather regs s.ins) st outs st₁ ∧
-    Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st'
-:= by
-  intro h
-  cases h with
-  | cons htick hrun =>
-    exact ⟨_, _, htick, hrun⟩
-
-theorem Frame.run_cons_intro
-  (e : Endian) {frame : Frame} (s : Stmt frame) (body : List (Stmt frame))
-  (regs regs' : Vector Register frame.vars.length) (st st₁ st' : State)
-  (outs : Vector Register s.outs.length)
-:
-  Tick e s.instr (Frame.gather regs s.ins) st outs st₁ →
-  Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st' →
-  Frame.Run e (s :: body) regs st regs' st'
-:= by
-  intro htick hrun
-  exact Frame.Run.cons htick hrun
-
-theorem Frame.run_cons
-  (e : Endian) {frame : Frame} (s : Stmt frame) (body : List (Stmt frame))
-  (regs regs' : Vector Register frame.vars.length) (st st' : State)
-:
-  Frame.Run e (s :: body) regs st regs' st' ↔
-  ∃ (outs : Vector Register s.outs.length) (st₁ : State),
-    Tick e s.instr (Frame.gather regs s.ins) st outs st₁ ∧
-    Frame.Run e body (Frame.scatter regs s.outs outs) st₁ regs' st'
-:= by
-  constructor
-  . apply Frame.run_cons_inv
-  . rintro ⟨outs, st₁, htick, hrun⟩
-    apply Frame.run_cons_intro
-    . exact htick
-    . exact hrun
-
-theorem Frame.ahalts_add_unsigned
+theorem Body.ahalts_add
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (t : Ty) (i j k l : Fin frame.vars.length)
-  (hu : t.f = .unsigned)
-  (hwf : (⟨.add, t, [i, j], [k, l]⟩ : Stmt.Raw frame).WF)
-  (hpre : ∀ regs st, P regs st → ∃ x y, regs[i].Holds t x ∧ regs[j].Holds t y)
+  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length)
+  (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
 :
-  Frame.AHalts e P [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
+  Body.AHalts e P [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
 := by
-  intro regs st hP
-  obtain ⟨x, y, hx, hy⟩ := hpre regs st hP
-  obtain ⟨sum, ovf, s, o, htick, hs, ho, hsum⟩ := Tick.add_unsigned_exists hu hx hy
-  exact ⟨_, _, Frame.Run.cons htick Frame.Run.nil⟩
+  intro regs hTypes st hP
+  have hInps := hwf.same_inps
+  simp [Instruction.signature, Signature.add] at hInps
+  have hTy₁ : regs[i₁].ty = t := by rw [hTypes i₁]; simpa using hInps.1
+  have hTy₂ : regs[i₂].ty = t := by rw [hTypes i₂]; simpa using hInps.2
+  exact ⟨_, st, plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hTy₁ hTy₂ st⟩
 
-theorem Frame.triple_add_unsigned_wp
+theorem Body.triple_add_unsigned_wp
   (e : Endian) {frame : Frame} (Q : Frame.Assert frame)
-  (t : Ty) (i j k l : Fin frame.vars.length)
+  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length)
   (hu : t.f = .unsigned)
-  (hwf : (⟨.add, t, [i, j], [k, l]⟩ : Stmt.Raw frame).WF)
+  (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
 :
-  Frame.Triple e
-    (fun regs st => ∃ x y, regs[i].Holds t x ∧ regs[j].Holds t y ∧
+  Body.Triple e
+    (fun regs st => ∃ x y, regs[i₁].Holds t x ∧ regs[i₂].Holds t y ∧
       ∀ sum ovf s o, sum.Holds t s → ovf.Holds t o → x + y = s + 256 ^ t.w.size * o →
-        Q (Frame.scatter regs [k, l] #v[sum, ovf]) st)
-    [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
+        Q (Frame.scatter regs [i₃, i₄] #v[sum, ovf]) st)
+    [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
     Q
 := by
-  intro regs st hP
+  intro regs hTypes st hP regs' st' hrun
   obtain ⟨x, y, hx, hy, hcont⟩ := hP
-  intro regs' st' hrun
-  obtain ⟨outs, htick', rfl⟩ := Frame.run_singleton_inv e _ regs regs' st st' hrun
-  obtain ⟨sum', ovf', s', o', rfl, hs', ho', hsum', rfl⟩ := Tick.add_unsigned hu hx hy htick'
-  exact hcont sum' ovf' s' o' hs' ho' hsum'
+  rw [plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hx.1 hy.1 st] at hrun
+  injection hrun with hok hst'
+  injection hok with hregs
+  subst hregs
+  subst hst'
+  obtain ⟨s, o, hs, ho, hsum⟩ := Register.add_unsigned hx.1 hy.1 hu hx.2 hy.2 rfl
+  exact hcont _ _ s o hs ho hsum
 
-theorem Frame.triple_add_unsigned_sp
+theorem Body.triple_add_unsigned_sp
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (t : Ty) (i j k l : Fin frame.vars.length) (x y : Nat)
+  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length) (x y : Nat)
   (hu : t.f = .unsigned)
-  (hwf : (⟨.add, t, [i, j], [k, l]⟩ : Stmt.Raw frame).WF)
-  (hpre : ∀ regs st, P regs st → regs[i].Holds t x ∧ regs[j].Holds t y)
+  (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
+  (hpre : ∀ regs st, P regs st → regs[i₁].Holds t x ∧ regs[i₂].Holds t y)
 :
-  Frame.Triple e P [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
+  Body.Triple e P [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
     (fun regs' st => ∃ regs sum ovf s o,
-      P regs st ∧ regs' = Frame.scatter regs [k, l] #v[sum, ovf] ∧
+      P regs st ∧ regs' = Frame.scatter regs [i₃, i₄] #v[sum, ovf] ∧
       sum.Holds t s ∧ ovf.Holds t o ∧ x + y = s + 256 ^ t.w.size * o)
 := by
-  refine Frame.triple_conseq e P _ _ _ [⟨⟨.add, t, [i, j], [k, l]⟩, hwf⟩]
-    ?_ (Frame.triple_add_unsigned_wp e _ t i j k l hu hwf) (fun regs st h => h)
+  refine Body.triple_conseq e P _ _ _ [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
+    ?_ (Body.triple_add_unsigned_wp e _ t i₁ i₂ i₃ i₄ hu hwf) (fun regs st h => h)
   intro regs st hP
   obtain ⟨hx, hy⟩ := hpre regs st hP
   exact ⟨x, y, hx, hy, fun sum ovf s o hs ho hsum => ⟨regs, sum, ovf, s, o, hP, rfl, hs, ho, hsum⟩⟩

@@ -16,8 +16,8 @@ They have their own AST, semantics and primitives on top of MuVM.
 - No `Lang` parameter: there is one MuVM
 - `Instruction` is a single type: machine operations and control flow.
   The arity of each operation is fixed in its constructor.
-- Execution: `Tick` for an instruction, `Block.Tick` for a block.
-  They are mutually recursive.
+- Execution is `plan`, a function in the `VM` monad: `ExceptT Stop` over `StateM State`.
+`Fn.plan` puts the arguments into the frame, runs the body with `plan` and takes the results out.
 - Variables are numbered: `Fin q`
 - A literal is a `Register`.
   `Width` and `Facet` of a register are the value types of MuVM.
@@ -41,9 +41,8 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `Grain`: a byte, poison, or a pointer fragment
 - `Pointer`: a `Provenance` (`null` or `heap b`) plus an offset Memory is numbered blocks.
   `qHeapAllocs` hands out fresh uids, never reused; `State.WF`.
-- `alloc` may return a pointer or null; both are valid runs
-- `load`/`store`: the block is allocated, the access is in bounds.
-  The access is aligned.
+- Only `add` has semantics in `plan` so far.
+`load`, `store` and `alloc` stop with `ub` for now.
 - `Endian` is a parameter of a run and does not change during it
 - `add` on poison gives poison
 
@@ -63,6 +62,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `ret` with a value, `Outcome.ret V`
 - Extrinsic typing
 - `MondaVal`: replaced by `Register`, unused
+- Relational semantics `Tick`, `Frame.Run`, `Fn.Exec`: replaced by `plan`.
 
 ### Deferred
 
@@ -82,11 +82,11 @@ They have their own AST, semantics and primitives on top of MuVM.
 
 ### Not migrated
 
-- Rules `add`, `allocOk`, `allocNull`, `load`, `store` → the new `Tick`
+- Rules `add`, `allocOk`, `allocNull`, `load`, `store` → `plan`
 - Control flow `ite`, `loop`, `brk`, `cont` with the loop depth index.
-  Target: the new `Instruction`, `Tick` and `Block.Tick`.
+  Target: the new `Instruction` and `plan`.
 - `Outcome.exitLoop`, rules `loopExit`/`loopAgain`
-- Rules `consNormal`/`consAbrupt` → `Block.Tick`
+- Rules `consNormal`/`consAbrupt` → `plan`
 - `natAdd` and `natAdd_spec` in `Examples/` → after `double`
 
 ### Unchanged
