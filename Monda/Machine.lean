@@ -213,8 +213,9 @@ def Grains.toNat : {n : Nat} → Grains n → Option Nat
 
 /-- `r` is of type `t` and denotes the number `n`. -/
 
-def Register.Holds (r : Register) (t : Ty) (n : Nat) : Prop :=
-  r.ty = t ∧ r.grains.toNat = some n
+structure Register.Holds (r : Register) (t : Ty) (n : Nat) : Prop where
+  same_ty    : r.ty = t
+  same_value : r.grains.toNat = some n
 
 
 def SameTypes (tys : List Ty) (regs : Vector Register tys.length) : Prop :=
@@ -1288,12 +1289,12 @@ theorem Body.triple_add_unsigned_wp
 := by
   intro regs hTypes st hP regs' st' hrun
   obtain ⟨x, y, hx, hy, hcont⟩ := hP
-  rw [plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hx.1 hy.1 st] at hrun
+  rw [plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hx.same_ty hy.same_ty st] at hrun
   injection hrun with hok hst'
   injection hok with hregs
   subst hregs
   subst hst'
-  obtain ⟨s, o, hs, ho, hsum⟩ := Register.add_unsigned hx.1 hy.1 hu hx.2 hy.2 rfl
+  obtain ⟨s, o, hs, ho, hsum⟩ := Register.add_unsigned hx.same_ty hy.same_ty hu hx.same_value hy.same_value rfl
   exact hcont _ _ s o hs ho hsum
 
 theorem Body.triple_add_unsigned_sp
