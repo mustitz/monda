@@ -819,9 +819,12 @@ def Stmt.plan
     Frame.scatter_sameTypes regs s.outs outs hTypes hOutFrameTypes⟩
 
 
+abbrev Body (frame : Frame) : Type := List (Stmt frame)
+
+
 def plan
   (e : Endian) {frame : Frame}
-  (body : List $ Stmt frame)
+  (body : Body frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : VM (Vector Register frame.vars.length) :=
@@ -834,7 +837,7 @@ def plan
 
 def Body.Triple
   (e : Endian) {frame : Frame}
-  (P : Frame.Assert frame) (body : List (Stmt frame)) (Q : Frame.Assert frame)
+  (P : Frame.Assert frame) (body : Body frame) (Q : Frame.Assert frame)
 : Prop :=
   ∀ regs (hTypes : SameTypes frame.vars regs) st, P regs st →
     (∀ regs' st', (plan e body regs hTypes).run st = (.ok regs', st') → Q regs' st')
@@ -842,7 +845,7 @@ def Body.Triple
 
 def Body.AHalts
   (e : Endian) {frame : Frame}
-  (P : Frame.Assert frame) (body : List (Stmt frame))
+  (P : Frame.Assert frame) (body : Body frame)
 : Prop :=
   ∀ regs (hTypes : SameTypes frame.vars regs) st, P regs st →
     ∃ regs' st', (plan e body regs hTypes).run st = (.ok regs', st')
@@ -859,7 +862,7 @@ theorem Body.ahalts_nil
 
 theorem Body.ahalts_cons
   (e : Endian) {frame : Frame} (P R : Frame.Assert frame)
-  (s : Stmt frame) (body : List (Stmt frame))
+  (s : Stmt frame) (body : Body frame)
 :
   Body.AHalts e P [s] →
   Body.Triple e P [s] R →
@@ -889,7 +892,7 @@ theorem Body.ahalts_cons
 
 theorem Body.ahalts_conseq
   (e : Endian) {frame : Frame} (P P' : Frame.Assert frame)
-  (body : List (Stmt frame))
+  (body : Body frame)
 :
   (∀ regs st, P regs st → P' regs st) →
   Body.AHalts e P' body →
@@ -912,7 +915,7 @@ theorem Body.triple_nil
 
 theorem Body.triple_cons
   (e : Endian) {frame : Frame} (P R Q : Frame.Assert frame)
-  (s : Stmt frame) (body : List (Stmt frame))
+  (s : Stmt frame) (body : Body frame)
 :
   Body.Triple e P [s] R →
   Body.Triple e R body Q →
@@ -936,7 +939,7 @@ theorem Body.triple_cons
 
 theorem Body.triple_conseq
   (e : Endian) {frame : Frame} (P P' Q Q' : Frame.Assert frame)
-  (body : List (Stmt frame))
+  (body : Body frame)
 :
   (∀ regs st, P regs st → P' regs st) →
   Body.Triple e P' body Q' →
@@ -949,7 +952,7 @@ theorem Body.triple_conseq
 
 structure Fn.Raw where
   frame : Frame
-  body  : List (Stmt frame)
+  body  : Body frame
 
 
 def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.val.WF
@@ -963,7 +966,7 @@ def Fn := { f : Fn.Raw // f.WF }
 
 
 abbrev Fn.frame (f : Fn) : Frame := f.val.frame
-abbrev Fn.body (f : Fn) : List (Stmt f.frame) := f.val.body
+abbrev Fn.body (f : Fn) : Body f.frame := f.val.body
 
 
 def Fn.enter (f : Fn) (args : Vector Register f.frame.args.length)
