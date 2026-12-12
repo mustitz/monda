@@ -138,7 +138,7 @@ structure Signature where
   Params : Type
   guard  : Params → Prop
   [guardDec : DecidablePred guard]
-  ins    : Params → List Ty
+  inps   : Params → List Ty
   outs   : Params → List Ty
 
 attribute [instance] Signature.guardDec
@@ -146,7 +146,7 @@ attribute [instance] Signature.guardDec
 def Signature.add : Signature where
   Params := Ty
   guard  := fun t => t.f ≠ .raw
-  ins    := fun t => [t, t]
+  inps   := fun t => [t, t]
   outs   := fun t => [t, t]
 
 
@@ -595,19 +595,19 @@ def Instruction.signature : Instruction → Signature
   | .load => {
       Params := Ty
       guard  := fun _ => True
-      ins    := fun _ => [.ptr]
+      inps   := fun _ => [.ptr]
       outs   := fun t => [t]
     }
   | .store => {
       Params := Ty
       guard  := fun _ => True
-      ins    := fun t => [.ptr, t]
+      inps   := fun t => [.ptr, t]
       outs   := fun _ => []
     }
   | .alloc => {
       Params := Unit
       guard  := fun _ => True
-      ins    := fun _ => [⟨.sz, .unsigned⟩]
+      inps   := fun _ => [⟨.sz, .unsigned⟩]
       outs   := fun _ => [.ptr]
     }
   | .add => Signature.add
@@ -627,8 +627,8 @@ def Instruction.plan.add (t : Ty)
 
 def Instruction.plan (_e : Endian)
   (instr : Instruction) (params : instr.signature.Params)
-  (inps : Vector Register (instr.signature.ins params).length)
-  (hInpTypes : SameTypes (instr.signature.ins params) inps)
+  (inps : Vector Register (instr.signature.inps params).length)
+  (hInpTypes : SameTypes (instr.signature.inps params) inps)
 : VM { outs : Vector Register (instr.signature.outs params).length //
        SameTypes (instr.signature.outs params) outs } :=
   match instr, params, inps, hInpTypes with
@@ -648,20 +648,20 @@ def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.au
 structure Stmt.Raw (frame : Frame) where
   instr  : Instruction
   params : instr.signature.Params
-  ins    : List (Fin frame.vars.length)
+  inps   : List (Fin frame.vars.length)
   outs   : List (Fin frame.vars.length)
 
 
 structure Stmt.Raw.WF {frame : Frame} (s : Stmt.Raw frame) : Prop where
   valid_params : s.instr.signature.guard s.params
-  same_inps    : s.ins.map frame.vars.get = s.instr.signature.ins s.params
+  same_inps    : s.inps.map frame.vars.get = s.instr.signature.inps s.params
   same_outs    : s.outs.map frame.vars.get = s.instr.signature.outs s.params
 
 
 instance {frame : Frame} (s : Stmt.Raw frame) : Decidable s.WF :=
   decidable_of_iff
     (s.instr.signature.guard s.params ∧
-      s.ins.map frame.vars.get = s.instr.signature.ins s.params ∧
+      s.inps.map frame.vars.get = s.instr.signature.inps s.params ∧
       s.outs.map frame.vars.get = s.instr.signature.outs s.params)
     ⟨fun ⟨g, i, o⟩ => ⟨g, i, o⟩, fun ⟨g, i, o⟩ => ⟨g, i, o⟩⟩
 
@@ -670,7 +670,7 @@ def Stmt (frame : Frame) := { s : Stmt.Raw frame // s.WF }
 
 abbrev Stmt.instr {frame : Frame} (s : Stmt frame) : Instruction := s.val.instr
 abbrev Stmt.params {frame : Frame} (s : Stmt frame) : s.instr.signature.Params := s.val.params
-abbrev Stmt.ins {frame : Frame} (s : Stmt frame) : List (Fin frame.vars.length) := s.val.ins
+abbrev Stmt.inps {frame : Frame} (s : Stmt frame) : List (Fin frame.vars.length) := s.val.inps
 abbrev Stmt.outs {frame : Frame} (s : Stmt frame) : List (Fin frame.vars.length) := s.val.outs
 
 
@@ -777,30 +777,30 @@ theorem Stmt.outs_types {frame : Frame} (s : Stmt frame)
 
 
 theorem Stmt.inps_length {frame : Frame} (s : Stmt frame) :
-    s.ins.length = (s.instr.signature.ins s.params).length := by
+    s.inps.length = (s.instr.signature.inps s.params).length := by
   simpa using congrArg List.length s.property.same_inps
 
 
 theorem Stmt.inps_types {frame : Frame} (s : Stmt frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
-: SameTypes (s.instr.signature.ins s.params) ((Frame.gather regs s.ins).cast s.inps_length)
+: SameTypes (s.instr.signature.inps s.params) ((Frame.gather regs s.inps).cast s.inps_length)
 := by
   intro i
-  have hCast : ((Frame.gather regs s.ins).cast s.inps_length)[i] = _ :=
+  have hCast : ((Frame.gather regs s.inps).cast s.inps_length)[i] = _ :=
     Vector.getElem_cast i.isLt
   rw [hCast]
-  have hIdxLt : (i : Nat) < s.ins.length := by
+  have hIdxLt : (i : Nat) < s.inps.length := by
     have hLenEq := s.inps_length
     have hIdxSig := i.isLt
     omega
-  have hGather : (Frame.gather regs s.ins)[(i : Nat)]'hIdxLt
-      = regs[s.ins[(i : Nat)]'hIdxLt] := by
+  have hGather : (Frame.gather regs s.inps)[(i : Nat)]'hIdxLt
+      = regs[s.inps[(i : Nat)]'hIdxLt] := by
     simp [Frame.gather, Vector.getElem_ofFn]
   rw [hGather]
-  have hRegTy := hTypes (s.ins[(i : Nat)]'hIdxLt)
-  have hMap : (s.ins.map frame.vars.get)[(i : Nat)]'(by simpa using hIdxLt)
-      = frame.vars[s.ins[(i : Nat)]'hIdxLt] :=
+  have hRegTy := hTypes (s.inps[(i : Nat)]'hIdxLt)
+  have hMap : (s.inps.map frame.vars.get)[(i : Nat)]'(by simpa using hIdxLt)
+      = frame.vars[s.inps[(i : Nat)]'hIdxLt] :=
     List.getElem_map frame.vars.get
   have hMapElemEq := List.getElem_of_eq s.property.same_inps (i := (i : Nat)) (by simpa using hIdxLt)
   simpa [hMap.symm.trans hMapElemEq] using hRegTy
@@ -811,7 +811,7 @@ def Stmt.plan
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } := do
-  let inps := (Frame.gather regs s.ins).cast s.inps_length
+  let inps := (Frame.gather regs s.inps).cast s.inps_length
   let ⟨outs, hOutTypes⟩ ← Instruction.plan e s.instr s.params inps (s.inps_types regs hTypes)
   have hOutFrameTypes := s.outs_types outs hOutTypes
   let outs := outs.cast s.outs_length
@@ -1094,9 +1094,9 @@ theorem Fn.total_of_triple_ahalts
 syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
 
 macro_rules
-  | `(#inst $[ % $outs],* := $i:ident $p $[ % $ins]*) => do
+  | `(#inst $[ % $outs],* := $i:ident $p $[ % $inps]*) => do
     let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
-    `(⟨⟨$instr, $p, [$[⟨$ins, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
+    `(⟨⟨$instr, $p, [$[⟨$inps, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
 
 
 theorem Grains.toNat_cons
