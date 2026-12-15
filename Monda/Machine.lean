@@ -1206,11 +1206,35 @@ theorem Fn.triple_of_inventory
   obtain ⟨args, rfl, hPargs⟩ := hP
   exact hBody args st hPargs (Vector.ofFn (Fn.enter f args)) hTypes st (Inventory.describes_enter f args)
 
+open Lean Meta in
+partial def readEntries (list : Expr) : MetaM (List Expr) := do
+  let_expr List.cons _ entry rest := (← whnf list) | return []
+  let entry ← whnf entry
+  let entry ← if entry.isAppOf ``Option.some
+    then pure (mkApp entry.appFn! (← whnf entry.appArg!))
+    else pure entry
+  return entry :: (← readEntries rest)
+
+open Lean Meta Elab Tactic in
+elab "compute_inventory" : tactic => withMainContext do
+  let triple ← whnfCore (← getMainTarget)
+  let some describes := triple.find? (·.isAppOf ``Inventory.Describes)
+    | throwError "compute_inventory: no inventory in the goal"
+  let inventory := describes.getArg! 1
+  let_expr Vector entryType size := (← whnfR (← inferType inventory))
+    | throwError "compute_inventory: inventory is not a vector"
+  let entries ← readEntries (← mkAppM ``Vector.toList #[inventory])
+  let array ← mkArrayLit entryType entries
+  let computed ← mkAppOptM ``Vector.mk #[some entryType, some size, some array, some (← mkEqRefl size)]
+  let target := triple.replace fun part => if part == inventory then some computed else none
+  replaceMainGoal [← (← getMainGoal).change target]
+
 macro "step_enter" : tactic => `(tactic| (
   apply Fn.triple_of_inventory
   intro args st pre
   repeat obtain ⟨_, pre⟩ : _ ∧ _ := pre
-  subst args))
+  subst args
+  compute_inventory))
 
 
 def Inventory.leave
@@ -1621,6 +1645,7 @@ elab "step_next" : tactic => withMainContext do
   evalTactic (← `(tactic| (
     refine Body.triple_add_unsigned_inventory _ rfl rfl rfl rfl (by assumption) (by assumption) ?_
     intro $sum $ovf $sum' $ovf' $hSum $hOvf hRel
-    simp [Width.size] at hRel)))
+    simp [Width.size] at hRel
+    compute_inventory)))
 
 end Monda
