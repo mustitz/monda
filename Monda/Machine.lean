@@ -1234,6 +1234,7 @@ macro "step_enter" : tactic => `(tactic| (
   intro args st pre
   repeat obtain ⟨_, pre⟩ : _ ∧ _ := pre
   subst args
+  try clear st
   compute_inventory))
 
 
@@ -1277,7 +1278,8 @@ macro "step_leave" : tactic => `(tactic| (
   apply Body.triple_nil_inventory
   intro rets st
   and_intros
-  all_goals try refine Register.Holds.of_eq (by assumption) ?_))
+  all_goals try refine Register.Holds.of_eq (by assumption) ?_
+  all_goals (try clear st; try clear rets)))
 
 
 theorem Fn.total_of_triple_ahalts
