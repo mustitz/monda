@@ -679,17 +679,17 @@ abbrev Stmt.inps {frame : Frame} (s : Stmt frame) : List (Slot frame) := s.val.i
 abbrev Stmt.outs {frame : Frame} (s : Stmt frame) : List (Slot frame) := s.val.outs
 
 
-def Frame.gather {frame : Frame} (regs : Vector Register frame.vars.length)
-  (slots : List (Slot frame)) : Vector Register slots.length :=
-  Vector.ofFn fun i => regs[slots[i]]
+def Frame.gather {frame : Frame} {α : Type} (contents : Vector α frame.vars.length)
+  (slots : List (Slot frame)) : Vector α slots.length :=
+  Vector.ofFn fun i => contents[slots[i]]
 
-def Frame.scatter {frame : Frame} (regs : Vector Register frame.vars.length)
-  (slots : List (Slot frame)) (values : Vector Register slots.length)
-: Vector Register frame.vars.length :=
+def Frame.scatter {frame : Frame} {α : Type} (contents : Vector α frame.vars.length)
+  (slots : List (Slot frame)) (values : Vector α slots.length)
+: Vector α frame.vars.length :=
   match slots, values with
-  | [], _ => regs
+  | [], _ => contents
   | slot :: slots, values =>
-    Frame.scatter (regs.set slot.val values[0] slot.isLt) slots values.tail
+    Frame.scatter (contents.set slot.val values[0] slot.isLt) slots values.tail
 
 @[simp] theorem Frame.scatter_get_of_not_mem {frame : Frame}
   (regs : Vector Register frame.vars.length) (slots : List (Slot frame))
