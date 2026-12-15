@@ -1432,4 +1432,52 @@ theorem Body.triple_add_unsigned_sp
   obtain ⟨hx, hy⟩ := hpre regs st hP
   exact ⟨x, y, hx, hy, fun sum ovf s o hs ho hsum => ⟨regs, sum, ovf, s, o, hP, rfl, hs, ho, hsum⟩⟩
 
+theorem Body.triple_add_unsigned_inventory
+  (e : Endian)
+  {frame : Frame}
+  (Q : Frame.Assert frame)
+  (rest : Body frame)
+  (inventory : Inventory frame)
+  (stmt : Stmt frame)
+  (t : Ty)
+  (i₁ i₂ i₃ i₄ : Slot frame)
+  (a b : Register)
+  (a' b' : Nat)
+  (hAdd : stmt.val = ⟨.add, t, [i₁, i₂], [i₃, i₄]⟩)
+  (hu : t.f = .unsigned)
+  (ha : inventory[i₁] = some a)
+  (hb : inventory[i₂] = some b)
+  (ha' : a.Holds t a')
+  (hb' : b.Holds t b')
+  (hRest : ∀ sum ovf sum' ovf', sum.Holds t sum' → ovf.Holds t ovf' →
+    a' + b' = sum' + 256 ^ t.w.size * ovf' →
+    let updated := Frame.scatter inventory [i₃, i₄] #v[some sum, some ovf]
+    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+:= by
+  obtain ⟨raw, hwf⟩ := stmt
+  subst hAdd
+  let R : Frame.Assert frame := fun regs' _ =>
+    ∃ sum ovf sum' ovf', sum.Holds t sum' ∧ ovf.Holds t ovf' ∧
+      a' + b' = sum' + 256 ^ t.w.size * ovf' ∧
+      Inventory.Describes (Frame.scatter inventory [i₃, i₄] #v[some sum, some ovf]) regs'
+  refine Body.triple_cons e _ R Q _ rest ?hPR ?hRQ
+  case hPR =>
+    refine Body.triple_conseq e _ _ _ _ _
+      ?_ (Body.triple_add_unsigned_wp e R t i₁ i₂ i₃ i₄ hu hwf) (fun regs st h => h)
+    intro regs st hDescribes
+    have hEq₁ : regs[i₁] = a := hDescribes i₁ a ha
+    have hEq₂ : regs[i₂] = b := hDescribes i₂ b hb
+    refine ⟨a', b', ?_, ?_, ?_⟩
+    · rw [hEq₁]; exact ha'
+    · rw [hEq₂]; exact hb'
+    · intro sum ovf sum' ovf' hSum hOvf hRel
+      refine ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, ?_⟩
+      simpa using Inventory.describes_scatter inventory regs [i₃, i₄] #v[sum, ovf] hDescribes
+  case hRQ =>
+    intro regs' hTypes' st' hR'
+    obtain ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, hDescribesUpdated⟩ := hR'
+    exact hRest sum ovf sum' ovf' hSum hOvf hRel regs' hTypes' st' hDescribesUpdated
+
 end Monda
