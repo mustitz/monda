@@ -1085,6 +1085,9 @@ def Fn.plan
 abbrev Fn.Pre (f : Fn) : Type :=
   Vector Register f.frame.args.length → State → Prop
 
+abbrev Fn.Post (f : Fn) : Type :=
+  Vector Register f.frame.rets.length → State → Prop
+
 def Fn.Triple
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)

@@ -19,6 +19,11 @@ def double_u32_pre
   ∧ a.Holds .u32 a'
   ∧ 2 * a' < 2 ^ 32
 
+def double_u32_post
+  (a' : Nat)
+: double_u32.Post
+  | rets, _ => rets[0].Holds .u32 (2 * a')
+
 theorem double_u32_spec_wp
   (e : Endian) (a : Register) (a' : Nat)
 :
@@ -63,6 +68,25 @@ theorem double_u32_spec_sp
     simp
     rw [hseq] at hs
     exact hs
+
+theorem double_u32_spec_inventory
+  (e : Endian) (a : Register) (a' : Nat)
+:
+  Fn.Triple e double_u32 (double_u32_pre a a') (double_u32_post a')
+:= by
+  apply Fn.triple_of_inventory
+  rintro args st ⟨rfl, ha, hlt⟩
+  refine Body.triple_add_unsigned_inventory e _ [] _ _ .u32
+    _ _ _ _ _ _ _ _ rfl (by decide) rfl rfl ha ha ?_
+  intro sum ovf sum' ovf' hSum hOvf hRel
+  refine Body.triple_nil_inventory e double_u32 (double_u32_post a') _ ?_
+  intro rets st hLeave
+  have hRet : rets[0] = sum := hLeave ⟨0, by decide⟩ sum rfl
+  simp [Width.size] at hRel
+  have hEq : sum' = 2 * a' := by omega
+  simp only [double_u32_post]
+  rw [hRet, ← hEq]
+  exact hSum
 
 theorem double_u32_ahalts
   (e : Endian) (a : Register) (a' : Nat)
