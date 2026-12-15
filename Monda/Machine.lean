@@ -1193,6 +1193,36 @@ theorem Fn.triple_of_inventory
   exact hBody args st hPargs (Vector.ofFn (Fn.enter f args)) hTypes st (Inventory.describes_enter f args)
 
 
+def Inventory.leave
+  (f : Fn)
+  (inventory : Inventory f.frame)
+  (i : Fin f.frame.rets.length)
+: Option Register :=
+  inventory[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
+
+theorem Body.triple_nil_inventory
+  (e : Endian) (f : Fn)
+  (Q : Vector Register f.frame.rets.length → State → Prop)
+  (inventory : Inventory f.frame)
+  (hPost : ∀ rets st,
+    (∀ i reg, Inventory.leave f inventory i = some reg → rets[i] = reg) →
+    Q rets st)
+:
+  Body.Triple e
+    (fun regs _ => inventory.Describes regs)
+    []
+    (fun regs st => Q (Vector.ofFn $ Fn.leave f regs) st)
+:= by
+  apply Body.triple_nil
+  intro regs st hDescribes
+  apply hPost
+  intro i reg hleave
+  unfold Inventory.leave at hleave
+  simp only [Fin.getElem_fin, Vector.getElem_ofFn]
+  unfold Fn.leave
+  exact hDescribes ⟨f.frame.args.length + i.val, by have := i.isLt; simp [Frame.vars]; omega⟩ reg hleave
+
+
 theorem Fn.total_of_triple_ahalts
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
