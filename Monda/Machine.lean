@@ -1547,24 +1547,6 @@ theorem Body.triple_add_unsigned_wp
   obtain ⟨s, o, hs, ho, hsum⟩ := Register.add_unsigned hx.same_ty hy.same_ty hu hx.same_value hy.same_value rfl
   exact hcont _ _ s o hs ho hsum
 
-theorem Body.triple_add_unsigned_sp
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (t : Ty) (i₁ i₂ i₃ i₄ : Slot frame) (x y : Nat)
-  (hu : t.f = .unsigned)
-  (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
-  (hpre : ∀ regs st, P regs st → regs[i₁].Holds t x ∧ regs[i₂].Holds t y)
-:
-  Body.Triple e P [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
-    (fun regs' st => ∃ regs sum ovf s o,
-      P regs st ∧ regs' = Frame.scatter regs [i₃, i₄] #v[sum, ovf] ∧
-      sum.Holds t s ∧ ovf.Holds t o ∧ x + y = s + 256 ^ t.w.size * o)
-:= by
-  refine Body.triple_conseq e P _ _ _ [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
-    ?_ (Body.triple_add_unsigned_wp e _ t i₁ i₂ i₃ i₄ hu hwf) (fun regs st h => h)
-  intro regs st hP
-  obtain ⟨hx, hy⟩ := hpre regs st hP
-  exact ⟨x, y, hx, hy, fun sum ovf s o hs ho hsum => ⟨regs, sum, ovf, s, o, hP, rfl, hs, ho, hsum⟩⟩
-
 theorem Body.triple_add_unsigned_inventory
   (e : Endian)
   {frame : Frame}

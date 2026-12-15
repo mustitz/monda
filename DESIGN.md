@@ -64,6 +64,9 @@ They have their own AST, semantics and primitives on top of MuVM.
   Only unsigned `add` is supported so far.
 - `step_leave` leaves a function.
   Each `Holds` in the postcondition becomes an equality of numbers.
+- The triple of a function is partial: every finished run satisfies the postcondition.
+  Termination is a separate statement, `AHalts`.
+  `correct` follows from the triple alone, `total` needs both.
 
 ## Migration from the old code
 
