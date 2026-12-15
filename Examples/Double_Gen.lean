@@ -2,16 +2,14 @@ import Monda.Machine
 
 namespace Monda
 
-def double_u32_raw : Fn.Raw where
+def double_u32 : Fn := #fn
   frame := {
     args := [⟨.b4, .unsigned⟩]
     rets := [⟨.b4, .unsigned⟩]
     auxs := [⟨.b4, .unsigned⟩]
   }
-  body := [#inst %1, %2 := add ⟨.b4, .unsigned⟩ %0 %0]
-
-
-def double_u32 : Fn := ⟨double_u32_raw, by decide⟩
+  legend := #v["value", "doubled", none]
+  body := [#inst %doubled, %2 := add ⟨.b4, .unsigned⟩ %value %value]
 
 def double_u32_pre
   (a : Register)
@@ -40,7 +38,7 @@ theorem double_u32_spec_wp
   · intro sum ovf s o hs ho hsum
     simp [Width.size] at hsum
     have hseq : s = 2 * a' := by omega
-    simp only [double_u32, double_u32_raw, Fn.leave, Vector.getElem_ofFn]
+    simp only [double_u32, Fn.leave, Vector.getElem_ofFn]
     simp
     rw [hseq] at hs
     exact hs
@@ -61,7 +59,7 @@ theorem double_u32_spec_sp
   · rintro regs' st ⟨regs, sum, ovf, s, o, ⟨args, rfl, -, -, hlt⟩, rfl, hs, -, hsum⟩
     simp [Width.size] at hsum
     have hseq : s = 2 * a' := by omega
-    simp only [double_u32, double_u32_raw, Fn.leave, Vector.getElem_ofFn]
+    simp only [double_u32, Fn.leave, Vector.getElem_ofFn]
     simp
     rw [hseq] at hs
     exact hs

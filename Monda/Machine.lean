@@ -1,3 +1,5 @@
+import Lean
+
 /-!
 # Machine
 
@@ -952,8 +954,9 @@ theorem Body.triple_conseq
   exact hQ'Q regs' st' (hTriple regs hTypes st (hPP' regs st hP) regs' st' hrun)
 
 structure Fn.Raw where
-  frame : Frame
-  body  : Body frame
+  frame  : Frame
+  legend : Vector (Option String) frame.vars.length
+  body   : Body frame
 
 
 def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.val.WF
@@ -1095,12 +1098,60 @@ theorem Fn.total_of_triple_ahalts
   exact ⟨rets, st', hrun, hTriple args hArgTypes st hP rets st' hrun⟩
 
 
-syntax "#inst " sepBy("%" num, ", ") " := " ident term:max ("%" num)* : term
+declare_syntax_cat cell
+
+syntax "%" num   : cell
+syntax (name := cellName) "%" ident : cell
+
+syntax "#inst " sepBy(cell, ", ") " := " ident term:max (cell)* : term
 
 macro_rules
-  | `(#inst $[ % $outs],* := $i:ident $p $[ % $inps]*) => do
+  | `(#inst $[$outs:cell],* := $i:ident $p $[$inps:cell]*) => do
     let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
+    let cellIndex : Lean.TSyntax `cell → Lean.MacroM (Lean.TSyntax `num)
+      | `(cell| % $index:num)  => pure index
+      | `(cell| % $name:ident) => Lean.Macro.throwErrorAt name "cell names are only allowed inside #fn"
+      | _                      => Lean.Macro.throwUnsupported
+    let outs ← outs.mapM cellIndex
+    let inps ← inps.mapM cellIndex
     `(⟨⟨$instr, $p, [$[⟨$inps, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
+
+
+open Lean Elab Term in
+partial def resolveCellNames (legend : Array $ Option String) : Syntax → TermElabM Syntax
+  | .node info kind args => do
+    if kind == ``cellName then
+      let name := args[1]!
+      let index ← match legend.findIdx? (· == some name.getId.eraseMacroScopes.toString) with
+        | some index => pure index
+        | none =>
+          logErrorAt name m!"unknown cell name {name.getId}"
+          pure 0
+      let literal := Syntax.mkNumLit (toString index)
+      return (← `(cell| % $literal:num)).raw
+    else
+      return .node info kind (← args.mapM (resolveCellNames legend))
+  | other => return other
+
+open Lean Elab Term in
+def readLegendEntry : TSyntax `term → TermElabM (Option String)
+  | `($text:str) => return some text.getString
+  | `(none)      => return none
+  | entry        => throwErrorAt entry "legend entry must be a string or none"
+
+syntax "#fn " &"frame" " := " term:max &"legend" " := " "#v[" term,* "]" &"body" " := " term:max : term
+
+open Lean Elab Term in
+elab_rules : term
+  | `(#fn frame := $frame legend := #v[$entries,*] body := $body) => do
+    let mut legend : Array (Option String) := #[]
+    for entry in entries.getElems do
+      let name ← readLegendEntry entry
+      if name.isSome && legend.contains name then
+        logErrorAt entry m!"duplicate name in legend"
+      legend := legend.push name
+    let body : TSyntax `term := ⟨← resolveCellNames legend body⟩
+    elabTerm (← `((⟨{ frame := $frame, legend := #v[$entries,*], body := $body }, by decide⟩ : Fn))) none
 
 
 theorem Grains.toNat_cons

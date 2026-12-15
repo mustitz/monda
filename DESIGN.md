@@ -19,6 +19,9 @@ They have their own AST, semantics and primitives on top of MuVM.
 - Execution is `plan`, a function in the `VM` monad: `ExceptT Stop` over `StateM State`.
 `Fn.plan` puts the arguments into the frame, runs the body with `plan` and takes the results out.
 - Variables are numbered: `Fin q`
+- Cells may have names: `legend` in `Fn.Raw`, one optional name per variable.
+  Names do not affect semantics.
+  `#fn` resolves `%name` to a number at compile time; `#inst` alone accepts numbers only.
 - A literal is a `Register`.
   `Width` and `Facet` of a register are the value types of MuVM.
 - An ill-typed program cannot be constructed.

@@ -2,17 +2,17 @@ import Monda.Machine
 
 namespace Monda
 
-def triple_u32 : Fn := ⟨{
+def triple_u32 : Fn := #fn
   frame := {
     args := [⟨.b4, .unsigned⟩]
     rets := [⟨.b4, .unsigned⟩]
     auxs := [⟨.b4, .unsigned⟩, ⟨.b4, .unsigned⟩, ⟨.b4, .unsigned⟩]
   }
+  legend := #v["value", "tripled", "doubled", none, none]
   body := [
-    #inst %2, %3 := add ⟨.b4, .unsigned⟩ %0 %0,
-    #inst %1, %4 := add ⟨.b4, .unsigned⟩ %2 %0
+    #inst %doubled, %3 := add ⟨.b4, .unsigned⟩ %value %value,
+    #inst %tripled, %4 := add ⟨.b4, .unsigned⟩ %doubled %value
   ]
-}, by decide⟩
 
 def triple_u32_pre
   (a : Register)
