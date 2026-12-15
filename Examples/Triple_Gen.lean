@@ -64,8 +64,8 @@ theorem triple_u32_spec_sp
 := by
   apply Fn.triple_of_body
   let hR : Frame.Assert triple_u32.frame := fun regs st =>
-    regs[(⟨2, by decide⟩ : Fin triple_u32.frame.vars.length)].Holds Ty.u32 (2 * a') ∧
-    regs[(⟨0, by decide⟩ : Fin triple_u32.frame.vars.length)].Holds Ty.u32 a' ∧
+    regs[(⟨2, by decide⟩ : Slot triple_u32.frame)].Holds Ty.u32 (2 * a') ∧
+    regs[(⟨0, by decide⟩ : Slot triple_u32.frame)].Holds Ty.u32 a' ∧
     3 * a' < 2 ^ 32
   refine Body.triple_cons e _ hR _ _ _
     (Body.triple_conseq e _ _ hR _ _ (fun _ _ h => h)
@@ -91,7 +91,7 @@ theorem triple_u32_spec_sp
     have hseq2 : s2 = 3 * a' := by omega
     simp only [triple_u32, Fn.leave, Vector.getElem_ofFn]
     show (Frame.scatter regs' [⟨1, by decide⟩, ⟨4, by decide⟩]
-        #v[sum2, ovf2])[(⟨1, by decide⟩ : Fin triple_u32.frame.vars.length)].Holds
+        #v[sum2, ovf2])[(⟨1, by decide⟩ : Slot triple_u32.frame)].Holds
         Ty.u32 (3 * a')
     rw [Frame.scatter_get_of_mem _ _ _ _ (by decide) (by decide)]
     simp

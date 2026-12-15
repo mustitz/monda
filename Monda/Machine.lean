@@ -647,12 +647,14 @@ structure Frame where
 
 def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.auxs
 
+abbrev Slot (frame : Frame) : Type := Fin frame.vars.length
+
 
 structure Stmt.Raw (frame : Frame) where
   instr  : Instruction
   params : instr.signature.Params
-  inps   : List (Fin frame.vars.length)
-  outs   : List (Fin frame.vars.length)
+  inps   : List (Slot frame)
+  outs   : List (Slot frame)
 
 
 structure Stmt.Raw.WF {frame : Frame} (s : Stmt.Raw frame) : Prop where
@@ -673,81 +675,82 @@ def Stmt (frame : Frame) := { s : Stmt.Raw frame // s.WF }
 
 abbrev Stmt.instr {frame : Frame} (s : Stmt frame) : Instruction := s.val.instr
 abbrev Stmt.params {frame : Frame} (s : Stmt frame) : s.instr.signature.Params := s.val.params
-abbrev Stmt.inps {frame : Frame} (s : Stmt frame) : List (Fin frame.vars.length) := s.val.inps
-abbrev Stmt.outs {frame : Frame} (s : Stmt frame) : List (Fin frame.vars.length) := s.val.outs
+abbrev Stmt.inps {frame : Frame} (s : Stmt frame) : List (Slot frame) := s.val.inps
+abbrev Stmt.outs {frame : Frame} (s : Stmt frame) : List (Slot frame) := s.val.outs
 
 
 def Frame.gather {frame : Frame} (regs : Vector Register frame.vars.length)
-  (ix : List (Fin frame.vars.length)) : Vector Register ix.length :=
-  Vector.ofFn fun i => regs[ix[i]]
+  (slots : List (Slot frame)) : Vector Register slots.length :=
+  Vector.ofFn fun i => regs[slots[i]]
 
 def Frame.scatter {frame : Frame} (regs : Vector Register frame.vars.length)
-  (ix : List (Fin frame.vars.length)) (vals : Vector Register ix.length)
+  (slots : List (Slot frame)) (values : Vector Register slots.length)
 : Vector Register frame.vars.length :=
-  match ix, vals with
+  match slots, values with
   | [], _ => regs
-  | k :: ix, vals => Frame.scatter (regs.set k.val vals[0] k.isLt) ix vals.tail
+  | slot :: slots, values =>
+    Frame.scatter (regs.set slot.val values[0] slot.isLt) slots values.tail
 
 @[simp] theorem Frame.scatter_get_of_not_mem {frame : Frame}
-  (regs : Vector Register frame.vars.length) (ix : List (Fin frame.vars.length))
-  (vals : Vector Register ix.length) (j : Fin frame.vars.length) (hj : j ∉ ix)
+  (regs : Vector Register frame.vars.length) (slots : List (Slot frame))
+  (values : Vector Register slots.length) (slot : Slot frame) (hNotMem : slot ∉ slots)
 :
-  (Frame.scatter regs ix vals)[j] = regs[j]
+  (Frame.scatter regs slots values)[slot] = regs[slot]
 := by
-  induction ix generalizing regs with
+  induction slots generalizing regs with
   | nil => rfl
-  | cons k ix ih =>
-    have hj' : j ∉ ix := fun h => hj (List.mem_cons_of_mem k h)
-    have hjk : j ≠ k := fun h => hj (h ▸ List.mem_cons_self)
+  | cons head slots ih =>
+    have hNotMemTail : slot ∉ slots := fun h => hNotMem (List.mem_cons_of_mem head h)
+    have hNeHead : slot ≠ head := fun h => hNotMem (h ▸ List.mem_cons_self)
     unfold Frame.scatter
-    rw [ih (regs.set k.val vals[0] k.isLt) vals.tail hj']
-    exact Vector.getElem_set_ne k.isLt j.isLt (Fin.val_ne_of_ne hjk.symm)
+    rw [ih (regs.set head.val values[0] head.isLt) values.tail hNotMemTail]
+    exact Vector.getElem_set_ne head.isLt slot.isLt (Fin.val_ne_of_ne hNeHead.symm)
 
 @[simp] theorem Frame.scatter_get_of_mem {frame : Frame}
-  (regs : Vector Register frame.vars.length) (ix : List (Fin frame.vars.length))
-  (vals : Vector Register ix.length) (j : Fin frame.vars.length)
-  (hnd : ix.Nodup) (hj : j ∈ ix)
+  (regs : Vector Register frame.vars.length) (slots : List (Slot frame))
+  (values : Vector Register slots.length) (slot : Slot frame)
+  (hNodup : slots.Nodup) (hMem : slot ∈ slots)
 :
-  (Frame.scatter regs ix vals)[j] = vals[ix.idxOf j]'(List.idxOf_lt_length_of_mem hj)
+  (Frame.scatter regs slots values)[slot] = values[slots.idxOf slot]'(List.idxOf_lt_length_of_mem hMem)
 := by
-  induction ix generalizing regs with
-  | nil => simp at hj
-  | cons k ix ih =>
-    have hnd' : ix.Nodup := hnd.of_cons
-    have hkix : k ∉ ix := (List.nodup_cons.mp hnd).1
+  induction slots generalizing regs with
+  | nil => simp at hMem
+  | cons head slots ih =>
+    have hNodupTail : slots.Nodup := hNodup.of_cons
+    have hHeadNotMemTail : head ∉ slots := (List.nodup_cons.mp hNodup).1
     unfold Frame.scatter
-    by_cases heq : j = k
+    by_cases heq : slot = head
     · subst heq
-      rw [Frame.scatter_get_of_not_mem (regs.set j.val vals[0] j.isLt) ix vals.tail j hkix]
+      rw [Frame.scatter_get_of_not_mem (regs.set slot.val values[0] slot.isLt) slots values.tail slot hHeadNotMemTail]
       simp [List.idxOf_cons_self]
-    · have hj' : j ∈ ix := (List.mem_cons.mp hj).resolve_left heq
-      rw [ih (regs.set k.val vals[0] k.isLt) vals.tail hnd' hj']
-      have hbeq : (k == j) = false := beq_eq_false_iff_ne.mpr (Ne.symm heq)
+    · have hMemTail : slot ∈ slots := (List.mem_cons.mp hMem).resolve_left heq
+      rw [ih (regs.set head.val values[0] head.isLt) values.tail hNodupTail hMemTail]
+      have hbeq : (head == slot) = false := beq_eq_false_iff_ne.mpr (Ne.symm heq)
       simp [List.idxOf_cons, hbeq, Nat.add_comm]
 
 theorem Frame.scatter_sameTypes {frame : Frame}
   (regs : Vector Register frame.vars.length)
-  (ix : List (Fin frame.vars.length))
-  (vals : Vector Register ix.length)
+  (slots : List (Slot frame))
+  (values : Vector Register slots.length)
   (hRegs : SameTypes frame.vars regs)
-  (hVals : ∀ i : Fin ix.length, vals[i].ty = frame.vars[ix[i]])
-: SameTypes frame.vars (Frame.scatter regs ix vals)
+  (hVals : ∀ i : Fin slots.length, values[i].ty = frame.vars[slots[i]])
+: SameTypes frame.vars (Frame.scatter regs slots values)
 := by
-  induction ix generalizing regs with
+  induction slots generalizing regs with
   | nil => exact hRegs
-  | cons k ix ih =>
+  | cons slot slots ih =>
     unfold Frame.scatter
-    apply ih (regs.set k.val vals[0] k.isLt) vals.tail
-    · intro j
-      by_cases heq : j = k
-      · have hset : (regs.set k.val vals[0] k.isLt)[j] = vals[0] := by
-          simp only [heq]; exact Vector.getElem_set_self k.isLt
+    apply ih (regs.set slot.val values[0] slot.isLt) values.tail
+    · intro other
+      by_cases heq : other = slot
+      · have hset : (regs.set slot.val values[0] slot.isLt)[other] = values[0] := by
+          simp only [heq]; exact Vector.getElem_set_self slot.isLt
         rw [hset, heq]
         simpa using hVals ⟨0, Nat.succ_pos _⟩
-      · have hset : (regs.set k.val vals[0] k.isLt)[j] = regs[j] :=
-          Vector.getElem_set_ne k.isLt j.isLt (Fin.val_ne_of_ne (fun h => heq h.symm))
+      · have hset : (regs.set slot.val values[0] slot.isLt)[other] = regs[other] :=
+          Vector.getElem_set_ne slot.isLt other.isLt (Fin.val_ne_of_ne (fun h => heq h.symm))
         rw [hset]
-        exact hRegs j
+        exact hRegs other
     · intro i
       simpa [Fin.succ, Nat.add_comm] using hVals i.succ
 
@@ -974,10 +977,10 @@ abbrev Fn.body (f : Fn) : Body f.frame := f.val.body
 
 
 def Fn.enter (f : Fn) (args : Vector Register f.frame.args.length)
-  (i : Fin f.frame.vars.length) : Register :=
-  if h : i.val < f.frame.args.length
-    then args[i.val]
-    else mkReg f.frame.vars[i].w f.frame.vars[i].f Poison.mk
+  (slot : Slot f.frame) : Register :=
+  if h : slot.val < f.frame.args.length
+    then args[slot.val]
+    else mkReg f.frame.vars[slot].w f.frame.vars[slot].f Poison.mk
 
 def Fn.leave (f : Fn) (regs' : Vector Register f.frame.vars.length)
   (i : Fin f.frame.rets.length) : Register :=
@@ -1108,12 +1111,12 @@ syntax "#inst " sepBy(cell, ", ") " := " ident term:max (cell)* : term
 macro_rules
   | `(#inst $[$outs:cell],* := $i:ident $p $[$inps:cell]*) => do
     let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
-    let cellIndex : Lean.TSyntax `cell → Lean.MacroM (Lean.TSyntax `num)
-      | `(cell| % $index:num)  => pure index
+    let cellSlot : Lean.TSyntax `cell → Lean.MacroM (Lean.TSyntax `num)
+      | `(cell| % $slot:num)   => pure slot
       | `(cell| % $name:ident) => Lean.Macro.throwErrorAt name "cell names are only allowed inside #fn"
       | _                      => Lean.Macro.throwUnsupported
-    let outs ← outs.mapM cellIndex
-    let inps ← inps.mapM cellIndex
+    let outs ← outs.mapM cellSlot
+    let inps ← inps.mapM cellSlot
     `(⟨⟨$instr, $p, [$[⟨$inps, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
 
 
@@ -1122,12 +1125,12 @@ partial def resolveCellNames (legend : Array $ Option String) : Syntax → TermE
   | .node info kind args => do
     if kind == ``cellName then
       let name := args[1]!
-      let index ← match legend.findIdx? (· == some name.getId.eraseMacroScopes.toString) with
-        | some index => pure index
+      let slot ← match legend.findIdx? (· == some name.getId.eraseMacroScopes.toString) with
+        | some slot => pure slot
         | none =>
           logErrorAt name m!"unknown cell name {name.getId}"
           pure 0
-      let literal := Syntax.mkNumLit (toString index)
+      let literal := Syntax.mkNumLit (toString slot)
       return (← `(cell| % $literal:num)).raw
     else
       return .node info kind (← args.mapM (resolveCellNames legend))
@@ -1299,7 +1302,7 @@ theorem Register.add_unsigned
 
 theorem plan_add
   (e : Endian) {frame : Frame}
-  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length)
+  (t : Ty) (i₁ i₂ i₃ i₄ : Slot frame)
   (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
   (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
   (hTy₁ : regs[i₁].ty = t) (hTy₂ : regs[i₂].ty = t)
@@ -1313,7 +1316,7 @@ theorem plan_add
 
 theorem Body.ahalts_add
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length)
+  (t : Ty) (i₁ i₂ i₃ i₄ : Slot frame)
   (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
 :
   Body.AHalts e P [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
@@ -1327,7 +1330,7 @@ theorem Body.ahalts_add
 
 theorem Body.triple_add_unsigned_wp
   (e : Endian) {frame : Frame} (Q : Frame.Assert frame)
-  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length)
+  (t : Ty) (i₁ i₂ i₃ i₄ : Slot frame)
   (hu : t.f = .unsigned)
   (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
 :
@@ -1350,7 +1353,7 @@ theorem Body.triple_add_unsigned_wp
 
 theorem Body.triple_add_unsigned_sp
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (t : Ty) (i₁ i₂ i₃ i₄ : Fin frame.vars.length) (x y : Nat)
+  (t : Ty) (i₁ i₂ i₃ i₄ : Slot frame) (x y : Nat)
   (hu : t.f = .unsigned)
   (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
   (hpre : ∀ regs st, P regs st → regs[i₁].Holds t x ∧ regs[i₂].Holds t y)
