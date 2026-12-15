@@ -757,6 +757,69 @@ theorem Frame.scatter_sameTypes {frame : Frame}
 abbrev Frame.Assert (frame : Frame) : Type := Vector Register frame.vars.length → State → Prop
 
 
+abbrev Inventory (frame : Frame) : Type := Vector (Option Register) frame.vars.length
+
+def Inventory.Describes
+  {frame : Frame}
+  (inventory : Inventory frame)
+  (regs : Vector Register frame.vars.length)
+: Prop :=
+  ∀ (slot : Slot frame) (reg : Register), inventory[slot] = some reg → regs[slot] = reg
+
+theorem Inventory.describes_set
+  {frame : Frame}
+  (inventory : Inventory frame)
+  (regs : Vector Register frame.vars.length)
+  (slot : Slot frame)
+  (reg : Register)
+  (hDescribes : inventory.Describes regs)
+:
+  Inventory.Describes
+    (inventory.set slot.val (some reg) slot.isLt)
+    (regs.set slot.val reg slot.isLt)
+:= by
+  intro other val hval
+  by_cases heq : other = slot
+  · have hWritten : (inventory.set slot.val (some reg) slot.isLt)[other] = some reg := by
+      rw [heq]; exact Vector.getElem_set_self slot.isLt
+    rw [hWritten] at hval
+    have hvalEq : val = reg := (Option.some.inj hval).symm
+    rw [hvalEq, heq]
+    exact Vector.getElem_set_self slot.isLt
+  · have hInvUnchanged : (inventory.set slot.val (some reg) slot.isLt)[other] = inventory[other] :=
+      Vector.getElem_set_ne slot.isLt other.isLt (Fin.val_ne_of_ne (fun h => heq h.symm))
+    rw [hInvUnchanged] at hval
+    have hRegsUnchanged : (regs.set slot.val reg slot.isLt)[other] = regs[other] :=
+      Vector.getElem_set_ne slot.isLt other.isLt (Fin.val_ne_of_ne (fun h => heq h.symm))
+    rw [hRegsUnchanged]
+    exact hDescribes other val hval
+
+theorem Inventory.describes_scatter
+  {frame : Frame}
+  (inventory : Inventory frame)
+  (regs : Vector Register frame.vars.length)
+  (slots : List $ Slot frame)
+  (values : Vector Register slots.length)
+  (hDescribes : inventory.Describes regs)
+:
+  Inventory.Describes
+    (Frame.scatter inventory slots $ values.map some)
+    (Frame.scatter regs slots values)
+:= by
+  induction slots generalizing inventory regs with
+  | nil => exact hDescribes
+  | cons head slots ih =>
+    unfold Frame.scatter
+    have hHead : (values.map some)[0] = some values[0] := by simp
+    have hTail : (values.map some).tail = values.tail.map some := by
+      apply Vector.ext
+      intro i hi
+      simp
+    rw [hHead, hTail]
+    exact ih (inventory.set head.val (some values[0]) head.isLt) (regs.set head.val values[0] head.isLt)
+      values.tail (Inventory.describes_set inventory regs head values[0] hDescribes)
+
+
 theorem Stmt.outs_length {frame : Frame} (s : Stmt frame) :
     (s.instr.signature.outs s.params).length = s.outs.length := by
   simpa using (congrArg List.length s.property.same_outs).symm
