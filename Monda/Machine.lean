@@ -219,6 +219,14 @@ structure Register.Holds (r : Register) (t : Ty) (n : Nat) : Prop where
   same_ty    : r.ty = t
   same_value : r.grains.toNat = some n
 
+theorem Register.Holds.of_eq
+  {r : Register} {t : Ty} {n m : Nat}
+  (hHolds : r.Holds t n)
+  (hEq : n = m)
+:
+  r.Holds t m
+:= hEq ▸ hHolds
+
 
 def SameTypes (tys : List Ty) (regs : Vector Register tys.length) : Prop :=
   ∀ i : Fin tys.length, regs[i].ty = tys[i]
@@ -1213,9 +1221,8 @@ theorem Body.triple_nil_inventory
   (e : Endian) (f : Fn)
   (Q : Vector Register f.frame.rets.length → State → Prop)
   {inventory : Inventory f.frame}
-  (hPost : ∀ rets st,
-    (∀ i reg, Inventory.leave f inventory i = some reg → rets[i] = reg) →
-    Q rets st)
+  (hPost : ∀ (rets : Vector Register f.frame.rets.length) st,
+    Q (Vector.ofFn fun i => (Inventory.leave f inventory i).getD rets[i]) st)
 :
   Body.Triple e
     (fun regs _ => inventory.Describes regs)
@@ -1224,12 +1231,26 @@ theorem Body.triple_nil_inventory
 := by
   apply Body.triple_nil
   intro regs st hDescribes
-  apply hPost
-  intro i reg hleave
-  unfold Inventory.leave at hleave
-  simp only [Fin.getElem_fin, Vector.getElem_ofFn]
-  unfold Fn.leave
-  exact hDescribes ⟨f.frame.args.length + i.val, by have := i.isLt; simp [Frame.vars]; omega⟩ reg hleave
+  have hQ := hPost (Vector.ofFn (Fn.leave f regs)) st
+  have hEq : Vector.ofFn (fun i => (Inventory.leave f inventory i).getD (Vector.ofFn (Fn.leave f regs))[i])
+      = Vector.ofFn (Fn.leave f regs) := by
+    congr 1
+    funext i
+    simp only [Fin.getElem_fin, Vector.getElem_ofFn, Fin.eta]
+    cases hcase : Inventory.leave f inventory i with
+    | none => simp
+    | some reg =>
+      simp only [Option.getD_some]
+      unfold Inventory.leave at hcase
+      unfold Fn.leave
+      exact (hDescribes ⟨f.frame.args.length + i.val, by have := i.isLt; simp [Frame.vars]; omega⟩ reg hcase).symm
+  rwa [hEq] at hQ
+
+macro "step_leave" : tactic => `(tactic| (
+  apply Body.triple_nil_inventory
+  intro rets st
+  and_intros
+  all_goals try refine Register.Holds.of_eq (by assumption) ?_))
 
 
 theorem Fn.total_of_triple_ahalts

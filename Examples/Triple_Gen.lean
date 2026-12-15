@@ -113,14 +113,9 @@ theorem triple_u32_spec_inventory
   intro doubled ovf₁ doubled' ovf₁' hDoubled hOvf₁ hRel₁
   refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl hDoubled (by assumption) ?_
   intro tripled ovf₂ tripled' ovf₂' hTripled hOvf₂ hRel₂
-  refine Body.triple_nil_inventory e triple_u32 (triple_u32_post a') ?_
-  intro rets st hLeave
-  have hRet : rets[0] = tripled := hLeave ⟨0, by decide⟩ tripled rfl
+  step_leave
   simp [Width.size] at hRel₁ hRel₂
-  have hEq : tripled' = 3 * a' := by omega
-  simp only [triple_u32_post]
-  rw [hRet, ← hEq]
-  exact hTripled
+  omega
 
 theorem triple_u32_ahalts
   (e : Endian) (a : Register) (a' : Nat)

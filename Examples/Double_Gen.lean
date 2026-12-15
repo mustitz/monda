@@ -77,14 +77,9 @@ theorem double_u32_spec_inventory
   step_enter
   refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl (by assumption) (by assumption) ?_
   intro sum ovf sum' ovf' hSum hOvf hRel
-  refine Body.triple_nil_inventory e double_u32 (double_u32_post a') ?_
-  intro rets st hLeave
-  have hRet : rets[0] = sum := hLeave ⟨0, by decide⟩ sum rfl
+  step_leave
   simp [Width.size] at hRel
-  have hEq : sum' = 2 * a' := by omega
-  simp only [double_u32_post]
-  rw [hRet, ← hEq]
-  exact hSum
+  omega
 
 theorem double_u32_ahalts
   (e : Endian) (a : Register) (a' : Nat)
