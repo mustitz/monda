@@ -335,6 +335,30 @@ structure HeapBlock where
   grains : Array Grain
 
 
+/-- Answers read one after another; `counter` is the number of the
+next one. -/
+
+structure Tape (α : Type) where
+  answer  : Nat → α
+  counter : Nat
+
+
+/-- The next `n` answers, and the tape moved past them. -/
+
+def Tape.ask {α : Type} (tape : Tape α) (n : Nat) : Tape α × Vector α n :=
+  ({ tape with counter := tape.counter + n },
+    Vector.ofFn fun i => tape.answer (tape.counter + i.val))
+
+
+/-- Source of everything a program does not control: random bytes,
+allocation success, the contents of poison. -/
+
+structure Oracle where
+  random : Tape UInt8
+  alloc  : Tape Bool
+  poison : Tape UInt8
+
+
 /-- State of the machine: `heap` maps a block uid to its block, `none`
 meaning the uid is not allocated or was freed. `qHeapAllocs` hands out
 fresh uids; once given out, a uid is never reused. -/
@@ -579,20 +603,24 @@ inductive Stop
   deriving Repr, DecidableEq
 
 
-abbrev VM := ExceptT Stop (StateM State)
+abbrev VM := ExceptT Stop (StateM $ State × Oracle)
 
 
-def VM.run {α : Type} (m : VM α) (st : State) : Except Stop α × State :=
-  (ExceptT.run m).run st
+def VM.run {α : Type} (m : VM α) (st : State) (oracle : Oracle)
+: Except Stop α × State × Oracle :=
+  (ExceptT.run m).run (st, oracle)
 
 
-theorem VM.run_bind {α β : Type} (action : VM α) (continuation : α → VM β) (st : State) :
-  (action >>= continuation).run st = match action.run st with
-    | (.ok value, st₁) => (continuation value).run st₁
-    | (.error stop, st₁) => (.error stop, st₁)
+theorem VM.run_bind
+  {α β : Type} (action : VM α) (continuation : α → VM β)
+  (st : State) (oracle : Oracle)
+:
+  (action >>= continuation).run st oracle = match action.run st oracle with
+    | (.ok value, st₁, oracle₁) => (continuation value).run st₁ oracle₁
+    | (.error stop, st₁, oracle₁) => (.error stop, st₁, oracle₁)
 := by
   simp only [VM.run, ExceptT.run_bind, StateT.run_bind]
-  obtain ⟨result, st₁⟩ := StateT.run (ExceptT.run action) st
+  obtain ⟨result, st₁, oracle₁⟩ := StateT.run (ExceptT.run action) (st, oracle)
   cases result <;> rfl
 
 
@@ -916,16 +944,16 @@ def Body.Triple
   (e : Endian) {frame : Frame}
   (P : Frame.Assert frame) (body : Body frame) (Q : Frame.Assert frame)
 : Prop :=
-  ∀ regs (hTypes : SameTypes frame.vars regs) st, P regs st →
-    (∀ regs' st', (plan e body regs hTypes).run st = (.ok regs', st') → Q regs' st')
+  ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
+    (∀ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle') → Q regs' st')
 
 
 def Body.AHalts
   (e : Endian) {frame : Frame}
   (P : Frame.Assert frame) (body : Body frame)
 : Prop :=
-  ∀ regs (hTypes : SameTypes frame.vars regs) st, P regs st →
-    ∃ regs' st', (plan e body regs hTypes).run st = (.ok regs', st')
+  ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
+    ∃ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle')
 
 
 theorem Body.ahalts_nil
@@ -933,8 +961,8 @@ theorem Body.ahalts_nil
 :
   Body.AHalts e P []
 := by
-  intro regs hTypes st hP
-  exact ⟨regs, st, rfl⟩
+  intro regs hTypes st oracle hP
+  exact ⟨regs, st, oracle, rfl⟩
 
 
 theorem Body.ahalts_cons
@@ -946,22 +974,22 @@ theorem Body.ahalts_cons
   Body.AHalts e R body →
   Body.AHalts e P (s :: body)
 := by
-  intro hAHalts1 hPR hAHalts2 regs hTypes st hP
-  rcases hStep : (s.plan e regs hTypes).run st with ⟨stepResult, st₁⟩
+  intro hAHalts1 hPR hAHalts2 regs hTypes st oracle hP
+  rcases hStep : (s.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok regs₁ =>
-    have hSingletonRun : (plan e [s] regs hTypes).run st = (.ok regs₁.val, st₁) := by
+    have hSingletonRun : (plan e [s] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
       rfl
-    have hR := hPR regs hTypes st hP regs₁.val st₁ hSingletonRun
-    obtain ⟨regs', st', hrun2⟩ := hAHalts2 regs₁.val regs₁.property st₁ hR
-    refine ⟨regs', st', ?_⟩
+    have hR := hPR regs hTypes st oracle hP regs₁.val st₁ oracle₁ hSingletonRun
+    obtain ⟨regs', st', oracle', hrun2⟩ := hAHalts2 regs₁.val regs₁.property st₁ oracle₁ hR
+    refine ⟨regs', st', oracle', ?_⟩
     simp only [plan, VM.run_bind, hStep]
     exact hrun2
   | error stop =>
     exfalso
-    obtain ⟨regs₁', st₁', hrun1⟩ := hAHalts1 regs hTypes st hP
-    have hErrorRun : (plan e [s] regs hTypes).run st = (.error stop, st₁) := by
+    obtain ⟨regs₁', st₁', oracle₁', hrun1⟩ := hAHalts1 regs hTypes st oracle hP
+    have hErrorRun : (plan e [s] regs hTypes).run st oracle = (.error stop, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
     rw [hErrorRun] at hrun1
     simp at hrun1
@@ -975,8 +1003,8 @@ theorem Body.ahalts_conseq
   Body.AHalts e P' body →
   Body.AHalts e P body
 := by
-  intro hPP' hAHalts regs hTypes st hP
-  exact hAHalts regs hTypes st (hPP' regs st hP)
+  intro hPP' hAHalts regs hTypes st oracle hP
+  exact hAHalts regs hTypes st oracle (hPP' regs st hP)
 
 
 theorem Body.triple_nil
@@ -985,9 +1013,9 @@ theorem Body.triple_nil
   (∀ regs st, P regs st → Q regs st) →
   Body.Triple e P [] Q
 := by
-  intro hPQ regs hTypes st hP regs' st' hrun
+  intro hPQ regs hTypes st oracle hP regs' st' oracle' hrun
   simp [plan, VM.run] at hrun
-  obtain ⟨rfl, rfl⟩ := hrun
+  obtain ⟨rfl, rfl, rfl⟩ := hrun
   exact hPQ regs st hP
 
 theorem Body.triple_cons
@@ -998,18 +1026,18 @@ theorem Body.triple_cons
   Body.Triple e R body Q →
   Body.Triple e P (s :: body) Q
 := by
-  intro hPR hRQ regs hTypes st hP regs' st' hrun
+  intro hPR hRQ regs hTypes st oracle hP regs' st' oracle' hrun
   simp only [plan] at hrun
   rw [VM.run_bind] at hrun
-  rcases hStep : (s.plan e regs hTypes).run st with ⟨stepResult, st₁⟩
+  rcases hStep : (s.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok regs₁ =>
     rw [hStep] at hrun
-    have hSingletonRun : (plan e [s] regs hTypes).run st = (.ok regs₁.val, st₁) := by
+    have hSingletonRun : (plan e [s] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
       rfl
-    have hR := hPR regs hTypes st hP regs₁.val st₁ hSingletonRun
-    exact hRQ regs₁.val regs₁.property st₁ hR regs' st' hrun
+    have hR := hPR regs hTypes st oracle hP regs₁.val st₁ oracle₁ hSingletonRun
+    exact hRQ regs₁.val regs₁.property st₁ oracle₁ hR regs' st' oracle' hrun
   | error stop =>
     rw [hStep] at hrun
     simp at hrun
@@ -1023,9 +1051,9 @@ theorem Body.triple_conseq
   (∀ regs st, Q' regs st → Q regs st) →
   Body.Triple e P body Q
 := by
-  intro hPP' hTriple hQ'Q regs hTypes st hP
-  intro regs' st' hrun
-  exact hQ'Q regs' st' (hTriple regs hTypes st (hPP' regs st hP) regs' st' hrun)
+  intro hPP' hTriple hQ'Q regs hTypes st oracle hP
+  intro regs' st' oracle' hrun
+  exact hQ'Q regs' st' (hTriple regs hTypes st oracle (hPP' regs st hP) regs' st' oracle' hrun)
 
 structure Fn.Raw where
   frame  : Frame
@@ -1104,15 +1132,15 @@ def Fn.Triple
   (P : Vector Register f.frame.args.length → State → Prop)
   (Q : Vector Register f.frame.rets.length → State → Prop)
 : Prop :=
-  ∀ args (hArgTypes : SameTypes f.frame.args args) st, P args st →
-    (∀ rets st', (f.plan e args hArgTypes).run st = (.ok rets, st') → Q rets st')
+  ∀ args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
+    (∀ rets st' oracle', (f.plan e args hArgTypes).run st oracle = (.ok rets, st', oracle') → Q rets st')
 
 def Fn.AHalts
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
 : Prop :=
-  ∀ args (hArgTypes : SameTypes f.frame.args args) st, P args st →
-    ∃ rets st', (f.plan e args hArgTypes).run st = (.ok rets, st')
+  ∀ args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
+    ∃ rets st' oracle', (f.plan e args hArgTypes).run st oracle = (.ok rets, st', oracle')
 
 theorem Fn.ahalts_of_body
   (e : Endian) (f : Fn)
@@ -1123,10 +1151,11 @@ theorem Fn.ahalts_of_body
     f.body →
   Fn.AHalts e f P
 := by
-  intro hFrameAHalts args hArgTypes st hP
+  intro hFrameAHalts args hArgTypes st oracle hP
   have hTypes := Fn.enter_types f args hArgTypes
-  obtain ⟨regs', st', hrun⟩ := hFrameAHalts (Vector.ofFn (Fn.enter f args)) hTypes st ⟨args, rfl, hP⟩
-  refine ⟨Vector.ofFn (Fn.leave f regs'), st', ?_⟩
+  obtain ⟨regs', st', oracle', hrun⟩ :=
+    hFrameAHalts (Vector.ofFn (Fn.enter f args)) hTypes st oracle ⟨args, rfl, hP⟩
+  refine ⟨Vector.ofFn (Fn.leave f regs'), st', oracle', ?_⟩
   simp only [Fn.plan, VM.run_bind, hrun]
   rfl
 
@@ -1141,23 +1170,27 @@ theorem Fn.triple_of_body
     (fun regs st => Q (Vector.ofFn (Fn.leave f regs)) st) →
   Fn.Triple e f P Q
 := by
-  intro hFrameTriple args hArgTypes st hP rets st' hrun
+  intro hFrameTriple args hArgTypes st oracle hP rets st' oracle' hrun
   have hTypes := Fn.enter_types f args hArgTypes
-  rcases hStep : (Monda.plan e f.body (Vector.ofFn (Fn.enter f args)) hTypes).run st
-    with ⟨stepResult, st₁⟩
+  rcases hStep : (Monda.plan e f.body (Vector.ofFn (Fn.enter f args)) hTypes).run st oracle
+    with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok regs' =>
-    have hFullRun : (f.plan e args hArgTypes).run st = (.ok (Vector.ofFn (Fn.leave f regs')), st₁) := by
+    have hFullRun :
+        (f.plan e args hArgTypes).run st oracle
+          = (.ok (Vector.ofFn (Fn.leave f regs')), st₁, oracle₁) := by
       simp only [Fn.plan, VM.run_bind, hStep]
       rfl
     rw [hFullRun] at hrun
-    injection hrun with hv hst
+    injection hrun with hv hRest
+    injection hRest with hst hOracle
     injection hv with hv
     subst hv
     subst hst
-    exact hFrameTriple (Vector.ofFn (Fn.enter f args)) hTypes st ⟨args, rfl, hP⟩ regs' st₁ hStep
+    subst hOracle
+    exact hFrameTriple (Vector.ofFn (Fn.enter f args)) hTypes st oracle ⟨args, rfl, hP⟩ regs' st₁ oracle₁ hStep
   | error stop =>
-    have hFullRun : (f.plan e args hArgTypes).run st = (.error stop, st₁) := by
+    have hFullRun : (f.plan e args hArgTypes).run st oracle = (.error stop, st₁, oracle₁) := by
       simp only [Fn.plan, VM.run_bind, hStep]
     rw [hFullRun] at hrun
     simp at hrun
@@ -1202,9 +1235,9 @@ theorem Fn.triple_of_inventory
   Fn.Triple e f P Q
 := by
   apply Fn.triple_of_body
-  intro regs hTypes st hP
+  intro regs hTypes st oracle hP
   obtain ⟨args, rfl, hPargs⟩ := hP
-  exact hBody args st hPargs (Vector.ofFn (Fn.enter f args)) hTypes st (Inventory.describes_enter f args)
+  exact hBody args st hPargs (Vector.ofFn (Fn.enter f args)) hTypes st oracle (Inventory.describes_enter f args)
 
 open Lean Meta in
 partial def readEntries (list : Expr) : MetaM (List Expr) := do
@@ -1289,12 +1322,12 @@ theorem Fn.total_of_triple_ahalts
   (hTriple : Fn.Triple e f P Q)
   (hAHalts : Fn.AHalts e f P)
 :
-  ∀ args (hArgTypes : SameTypes f.frame.args args) st, P args st →
-    ∃ rets st', (f.plan e args hArgTypes).run st = (.ok rets, st') ∧ Q rets st'
+  ∀ args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
+    ∃ rets st' oracle', (f.plan e args hArgTypes).run st oracle = (.ok rets, st', oracle') ∧ Q rets st'
 := by
-  intro args hArgTypes st hP
-  obtain ⟨rets, st', hrun⟩ := hAHalts args hArgTypes st hP
-  exact ⟨rets, st', hrun, hTriple args hArgTypes st hP rets st' hrun⟩
+  intro args hArgTypes st oracle hP
+  obtain ⟨rets, st', oracle', hrun⟩ := hAHalts args hArgTypes st oracle hP
+  exact ⟨rets, st', oracle', hrun, hTriple args hArgTypes st oracle hP rets st' oracle' hrun⟩
 
 
 declare_syntax_cat cell
@@ -1502,12 +1535,12 @@ theorem plan_add
   (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
   (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
   (hTy₁ : regs[i₁].ty = t) (hTy₂ : regs[i₂].ty = t)
-  (st : State)
+  (st : State) (oracle : Oracle)
 :
-  (plan e [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩] regs hTypes).run st
+  (plan e [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩] regs hTypes).run st oracle
     = (.ok (Frame.scatter regs [i₃, i₄]
         #v[(Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂).1,
-           (Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂).2]), st)
+           (Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂).2]), st, oracle)
 := rfl
 
 theorem Body.ahalts_add
@@ -1517,12 +1550,12 @@ theorem Body.ahalts_add
 :
   Body.AHalts e P [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
 := by
-  intro regs hTypes st hP
+  intro regs hTypes st oracle hP
   have hInps := hwf.same_inps
   simp [Instruction.signature, Signature.add] at hInps
   have hTy₁ : regs[i₁].ty = t := by rw [hTypes i₁]; simpa using hInps.1
   have hTy₂ : regs[i₂].ty = t := by rw [hTypes i₂]; simpa using hInps.2
-  exact ⟨_, st, plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hTy₁ hTy₂ st⟩
+  exact ⟨_, st, oracle, plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hTy₁ hTy₂ st oracle⟩
 
 theorem Body.triple_add_unsigned_wp
   (e : Endian) {frame : Frame} (Q : Frame.Assert frame)
@@ -1537,13 +1570,15 @@ theorem Body.triple_add_unsigned_wp
     [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
     Q
 := by
-  intro regs hTypes st hP regs' st' hrun
+  intro regs hTypes st oracle hP regs' st' oracle' hrun
   obtain ⟨x, y, hx, hy, hcont⟩ := hP
-  rw [plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hx.same_ty hy.same_ty st] at hrun
-  injection hrun with hok hst'
+  rw [plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hx.same_ty hy.same_ty st oracle] at hrun
+  injection hrun with hok hRest
+  injection hRest with hst' hOracle
   injection hok with hregs
   subst hregs
   subst hst'
+  subst hOracle
   obtain ⟨s, o, hs, ho, hsum⟩ := Register.add_unsigned hx.same_ty hy.same_ty hu hx.same_value hy.same_value rfl
   exact hcont _ _ s o hs ho hsum
 
@@ -1591,9 +1626,9 @@ theorem Body.triple_add_unsigned_inventory
       refine ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, ?_⟩
       simpa using Inventory.describes_scatter inventory regs [i₃, i₄] #v[sum, ovf] hDescribes
   case hRQ =>
-    intro regs' hTypes' st' hR'
+    intro regs' hTypes' st' oracle' hR'
     obtain ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, hDescribesUpdated⟩ := hR'
-    exact hRest sum ovf sum' ovf' hSum hOvf hRel regs' hTypes' st' hDescribesUpdated
+    exact hRest sum ovf sum' ovf' hSum hOvf hRel regs' hTypes' st' oracle' hDescribesUpdated
 
 open Lean Elab Tactic in
 def factIdents (cellName : Option String) (fallback : String)

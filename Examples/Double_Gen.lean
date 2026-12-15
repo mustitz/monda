@@ -44,24 +44,24 @@ theorem double_u32_ahalts
     (by decide)
 
 theorem double_u32_total
-  (e : Endian) (st : State) (a : Register) (a' : Nat)
+  (e : Endian) (st : State) (oracle : Oracle) (a : Register) (a' : Nat)
   (hArgTypes : SameTypes double_u32.frame.args #v[a])
 :
   double_u32_pre a a' #v[a] st →
-  ∃ rets st',
-    (double_u32.plan e #v[a] hArgTypes).run st = (.ok rets, st') ∧
+  ∃ rets st' oracle',
+    (double_u32.plan e #v[a] hArgTypes).run st oracle = (.ok rets, st', oracle') ∧
     rets[0].Holds .u32 (2 * a')
 := Fn.total_of_triple_ahalts e double_u32 _ _ (double_u32_spec e a a') (double_u32_ahalts e a a')
-    #v[a] hArgTypes st
+    #v[a] hArgTypes st oracle
 
 theorem double_u32_correct
-  (e : Endian) (st st' : State) (a b : Register) (a' : Nat)
+  (e : Endian) (st st' : State) (oracle oracle' : Oracle) (a b : Register) (a' : Nat)
   (hArgTypes : SameTypes double_u32.frame.args #v[a])
 :
   double_u32_pre a a' #v[a] st →
-  (double_u32.plan e #v[a] hArgTypes).run st = (.ok #v[b], st') →
+  (double_u32.plan e #v[a] hArgTypes).run st oracle = (.ok #v[b], st', oracle') →
   b.Holds .u32 (2 * a')
 := fun hpre hrun =>
-  double_u32_spec e a a' #v[a] hArgTypes st hpre #v[b] st' hrun
+  double_u32_spec e a a' #v[a] hArgTypes st oracle hpre #v[b] st' oracle' hrun
 
 end Monda

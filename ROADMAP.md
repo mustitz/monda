@@ -7,6 +7,7 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Lake project with two libraries: `Monda` and `Examples`
 - Machine in `Machine.lean`: `Register`, `Grain`, `Pointer`, `State`
 - `State`: `alloc`, `free`, `peek`, `poke`
+- `Oracle` next to `State`, a `Tape` each for random, alloc and poison, not used yet
 - Proved: `alloc` and `free` preserve `State.WF`; `alloc` gives a fresh block
 - Proved: unsigned `add` is addition on `Nat`
 - `Signature`, `Frame`, `Stmt`, `Fn.Raw`/`Fn` in `Machine.lean`: instruction signatures, function frame/body, well-formedness via `decide`

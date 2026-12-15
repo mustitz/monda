@@ -16,7 +16,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 - No `Lang` parameter: there is one MuVM
 - `Instruction` is a single type: machine operations and control flow.
   The arity of each operation is fixed in its constructor.
-- Execution is `plan`, a function in the `VM` monad: `ExceptT Stop` over `StateM State`.
+- Execution is `plan`, a function in the `VM` monad: `ExceptT Stop` over `StateM (State × Oracle)`.
 `Fn.plan` puts the arguments into the frame, runs the body with `plan` and takes the results out.
 - Variables are numbered: `Fin q`
 - Cells may have names: `legend` in `Fn.Raw`, one optional name per variable.
@@ -42,8 +42,14 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `Register`: `Width`, `Facet` and `Grains w.size`.
   Least significant byte first, independent of `Endian`.
 - `Grain`: a byte, poison, or a pointer fragment
-- `Pointer`: a `Provenance` (`null` or `heap b`) plus an offset Memory is numbered blocks.
+- `Pointer`: a `Provenance` (`null` or `heap b`) plus an offset.
+  Memory is numbered blocks.
   `qHeapAllocs` hands out fresh uids, never reused; `State.WF`.
+- `Oracle` is the source of everything a program does not control.
+  It gives random bytes, the outcome of `alloc` and the contents of poison.
+  Each of the three is a `Tape`: answers with a counter of its own.
+  It is separate from `State`, so a precondition cannot refer to it.
+  Nothing uses it yet.
 - Only `add` has semantics in `plan` so far.
 `load`, `store` and `alloc` stop with `ub` for now.
 - `Endian` is a parameter of a run and does not change during it

@@ -47,29 +47,29 @@ theorem triple_u32_ahalts
   exact Body.ahalts_cons e _ (fun _ _ => True) _ _
     (Body.ahalts_add e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩
       (by decide))
-    (fun regs hTypes st hP regs' st' hrun => trivial)
+    (fun regs hTypes st oracle hP regs' st' oracle' hrun => trivial)
     (Body.ahalts_add e _ .u32 ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩
       (by decide))
 
 theorem triple_u32_total
-  (e : Endian) (st : State) (a : Register) (a' : Nat)
+  (e : Endian) (st : State) (oracle : Oracle) (a : Register) (a' : Nat)
   (hArgTypes : SameTypes triple_u32.frame.args #v[a])
 :
   triple_u32_pre a a' #v[a] st →
-  ∃ rets st',
-    (triple_u32.plan e #v[a] hArgTypes).run st = (.ok rets, st') ∧
+  ∃ rets st' oracle',
+    (triple_u32.plan e #v[a] hArgTypes).run st oracle = (.ok rets, st', oracle') ∧
     rets[0].Holds .u32 (3 * a')
 := Fn.total_of_triple_ahalts e triple_u32 _ _ (triple_u32_spec e a a') (triple_u32_ahalts e a a')
-    #v[a] hArgTypes st
+    #v[a] hArgTypes st oracle
 
 theorem triple_u32_correct
-  (e : Endian) (st st' : State) (a b : Register) (a' : Nat)
+  (e : Endian) (st st' : State) (oracle oracle' : Oracle) (a b : Register) (a' : Nat)
   (hArgTypes : SameTypes triple_u32.frame.args #v[a])
 :
   triple_u32_pre a a' #v[a] st →
-  (triple_u32.plan e #v[a] hArgTypes).run st = (.ok #v[b], st') →
+  (triple_u32.plan e #v[a] hArgTypes).run st oracle = (.ok #v[b], st', oracle') →
   b.Holds .u32 (3 * a')
 := fun hpre hrun =>
-  triple_u32_spec e a a' #v[a] hArgTypes st hpre #v[b] st' hrun
+  triple_u32_spec e a a' #v[a] hArgTypes st oracle hpre #v[b] st' oracle' hrun
 
 end Monda
