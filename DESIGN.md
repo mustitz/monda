@@ -41,7 +41,11 @@ They have their own AST, semantics and primitives on top of MuVM.
 
 - `Register`: `Width`, `Facet` and `Grains w.size`.
   Least significant byte first, independent of `Endian`.
-- `Grain`: a byte, poison, or a pointer fragment
+- `Byte`: a number and a poison mark.
+  Poison is a number nothing may rely on.
+- `Grain`: a `Byte` or a pointer fragment
+- A numeric register holds no pointer fragments: `Register.WF`.
+  This is a ban checked by proofs, not `ub`.
 - `Pointer`: a `Provenance` (`null` or `heap b`) plus an offset.
   Memory is numbered blocks.
   `qHeapAllocs` hands out fresh uids, never reused; `State.WF`.
@@ -49,11 +53,14 @@ They have their own AST, semantics and primitives on top of MuVM.
   It gives random bytes, the outcome of `alloc` and the contents of poison.
   Each of the three is a `Tape`: answers with a counter of its own.
   It is separate from `State`, so a precondition cannot refer to it.
-  Nothing uses it yet.
+  Function entry takes the contents of poison from it.
+  Random bytes and `alloc` are not used yet.
 - Only `add` has semantics in `plan` so far.
 `load`, `store` and `alloc` stop with `ub` for now.
 - `Endian` is a parameter of a run and does not change during it
-- `add` on poison gives poison
+- `add` computes on poisoned bytes as on any other.
+  The sum is poisoned from the first poisoned byte up.
+  The overflow flag is poisoned if any input byte is.
 
 ## Proofs
 
@@ -116,9 +123,3 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `Outcome.exitLoop`, rules `loopExit`/`loopAgain`
 - Rules `consNormal`/`consAbrupt` → `plan`
 - `natAdd` and `natAdd_spec` in `Examples/` → after `double`
-
-### Unchanged
-
-- `Register`, `Grain`, `Pointer`, `State`
-- `alloc`/`free`/`WF`, `peek`/`poke`, `loadVal`/`storeVal`
-- `Register.add` and the lemmas proved about the above

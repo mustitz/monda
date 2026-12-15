@@ -63,13 +63,61 @@ instance : HAdd Pointer Nat Pointer where
   hAdd p d := { p with offset := p.offset + d }
 
 
-/-- A byte of memory: a concrete value, poison (never written), or
-fragment `i` of a pointer, CompCert-style. -/
+/-- Answers read one after another; `counter` is the number of the
+next one. -/
+
+structure Tape (α : Type) where
+  answer  : Nat → α
+  counter : Nat
+
+
+/-- The next `n` answers, and the tape moved past them. -/
+
+def Tape.ask {α : Type} (tape : Tape α) (n : Nat) : Tape α × Vector α n :=
+  ({ tape with counter := tape.counter + n },
+    Vector.ofFn fun i => tape.answer (tape.counter + i.val))
+
+
+/-- Source of everything a program does not control: random bytes,
+allocation success, the contents of poison. -/
+
+structure Oracle where
+  random : Tape UInt8
+  alloc  : Tape Bool
+  poison : Tape UInt8
+
+
+/-- A number and a mark: nothing may rely on the number if it is
+poisoned. -/
+
+structure Byte where
+  val      : UInt8
+  poisoned : Bool
+
+
+/-- A byte of memory: an ordinary byte, or fragment `i` of a pointer,
+CompCert-style. -/
 
 inductive Grain
-  | poison
-  | val  (v : UInt8)
+  | byte (b : Byte)
   | frag (p : Pointer) (i : Fin ADDR_SIZE)
+
+
+/-- The byte a non-fragment grain carries. -/
+
+def Grain.toByte : (grain : Grain) → (∀ p i, grain ≠ .frag p i) → Byte
+  | .byte b,   _       => b
+  | .frag p i, hNoFrag => absurd rfl (hNoFrag p i)
+
+theorem Grain.toByte_eq
+  {grain : Grain} {byte : Byte}
+  (hEq : grain = .byte byte)
+  (hNoFrag : ∀ p i, grain ≠ .frag p i)
+:
+  grain.toByte hNoFrag = byte
+:= by
+  subst hEq
+  rfl
 
 
 /-- `n` grains, in a register or in memory. -/
@@ -78,13 +126,32 @@ inductive Grain
   data : Vector Grain n
 
 
+def Grains.NoFrag {n : Nat} (grains : Grains n) : Prop :=
+  ∀ p i, Grain.frag p i ∉ grains.data
+
 def Grains.tail {n : Nat} (g : Grains (n+1)) : Grains n := ⟨g.data.tail⟩
+
+
 
 
 def Grains.reverse {n : Nat} (g : Grains n) : Grains n := ⟨g.data.reverse⟩
 
 
-def Grains.poison (n : Nat) : Grains n := ⟨Vector.replicate n .poison⟩
+def Grains.ofBytes {n : Nat} (bytes : Vector Byte n) : Grains n :=
+  ⟨bytes.map Grain.byte⟩
+
+def Grains.poison {n : Nat} (bytes : Vector UInt8 n) : Grains n :=
+  Grains.ofBytes (bytes.map fun val => ⟨val, true⟩)
+
+theorem Grains.ofBytes_noFrag
+  {n : Nat} (bytes : Vector Byte n)
+:
+  (Grains.ofBytes bytes).NoFrag
+:= by
+  intro p i hmem
+  simp only [Grains.ofBytes] at hmem
+  obtain ⟨_, _, hByte⟩ := Vector.mem_map.mp hmem
+  exact absurd hByte (by simp)
 
 
 /-- Width of a memory access. -/
@@ -161,10 +228,16 @@ structure Register where
   grains : Grains ty.w.size
 
 
+
+/-- A numeric register holds no pointer fragments. -/
+
+def Register.WF (r : Register) : Prop :=
+  r.ty.f ≠ .raw → r.grains.NoFrag
+
 /-- `n`'s `ADDR_SIZE` grains, least-significant first. -/
 
 def Grains.ofNat (n : Nat) : Grains Width.sz.size :=
-  ⟨Vector.ofFn (fun i => .val (UInt8.ofNat (n / 256 ^ i.val)))⟩
+  ⟨Vector.ofFn (fun i => .byte ⟨UInt8.ofNat (n / 256 ^ i.val), false⟩)⟩
 
 
 /-- `p`'s `ADDR_SIZE` grains, as CompCert-style pointer fragments. -/
@@ -184,21 +257,23 @@ instance : ToGrains .sz Pointer := ⟨Grains.ofPtr⟩
 instance (w : Width) : ToGrains w (Grains w.size) := ⟨id⟩
 
 
-/-- All grains poison, regardless of width; a `ToGrains` payload for
-`mkReg`. -/
-
-structure Poison where
-
-
-instance (w : Width) : ToGrains w Poison := ⟨fun _ => Grains.poison w.size⟩
-
-
 /-- The register of width `w` and facet `f`, built from `v` via
-`ToGrains` — a raw `Grains w.size`, a `Nat`/`Pointer` at `w = .sz`, or
-`Poison.mk` for an all-poison register. -/
+`ToGrains` — a raw `Grains w.size`, or a `Nat`/`Pointer` at `w = .sz`. -/
 
 def mkReg (w : Width) (f : Facet) {α : Type} [ToGrains w α] (v : α) : Register :=
   ⟨⟨w, f⟩, ToGrains.toGrains v⟩
+
+
+/-- One all-poison register per type in `tys`, each byte read off `tape`
+in turn, and the tape moved past all of them. -/
+
+def poisonRegisters (tape : Tape UInt8)
+: (tys : List Ty) → Tape UInt8 × Vector Register tys.length
+  | [] => (tape, #v[])
+  | ty :: tys =>
+    let (tape₁, bytes) := tape.ask ty.w.size
+    let (tape₂, regs) := poisonRegisters tape₁ tys
+    (tape₂, (#v[mkReg ty.w ty.f (Grains.poison bytes)] ++ regs).cast (Nat.add_comm 1 tys.length))
 
 
 /-- Bytes to a number, least-significant byte first; `none` if any byte
@@ -208,9 +283,9 @@ def Grains.toNat : {n : Nat} → Grains n → Option Nat
   | 0,     _ => some 0
   | _ + 1, v =>
     match v.data.head with
-    | .poison  => none
-    | .frag .. => none
-    | .val b   => (Grains.toNat v.tail).map (fun r => b.toNat + 256 * r)
+    | .frag ..            => none
+    | .byte ⟨_, true⟩     => none
+    | .byte ⟨b, false⟩    => (Grains.toNat v.tail).map (fun r => b.toNat + 256 * r)
 
 
 /-- `r` is of type `t` and denotes the number `n`. -/
@@ -228,13 +303,18 @@ theorem Register.Holds.of_eq
 := hEq ▸ hHolds
 
 
+structure Register.Fits (r : Register) (t : Ty) : Prop where
+  same_ty : r.ty = t
+  wf      : r.WF
+
+
 def SameTypes (tys : List Ty) (regs : Vector Register tys.length) : Prop :=
-  ∀ i : Fin tys.length, regs[i].ty = tys[i]
+  ∀ i : Fin tys.length, regs[i].Fits tys[i]
 
 
 theorem SameTypes.pair
   {t : Ty} {first second : Register}
-  (hFirst : first.ty = t) (hSecond : second.ty = t)
+  (hFirst : first.Fits t) (hSecond : second.Fits t)
 :
   SameTypes [t, t] #v[first, second]
 := by
@@ -245,6 +325,65 @@ theorem SameTypes.pair
   | ⟨_ + 2, hBound⟩ =>
     simp only [List.length_cons, List.length_nil] at hBound
     omega
+
+
+theorem SameTypes.append
+  {tys₁ tys₂ : List Ty}
+  {regs₁ : Vector Register tys₁.length} {regs₂ : Vector Register tys₂.length}
+  (h₁ : SameTypes tys₁ regs₁) (h₂ : SameTypes tys₂ regs₂)
+:
+  SameTypes (tys₁ ++ tys₂) ((regs₁ ++ regs₂).cast (by rw [List.length_append]))
+:= by
+  intro i
+  simp only [Fin.getElem_fin, Vector.getElem_cast]
+  by_cases h : i.val < tys₁.length
+  · simp only [Vector.getElem_append, h, dif_pos]
+    rw [List.getElem_append_left h]
+    exact h₁ ⟨i.val, h⟩
+  · have hlt : i.val - tys₁.length < tys₂.length := by
+      have := i.isLt
+      simp only [List.length_append] at this
+      omega
+    simp only [Vector.getElem_append, h, dif_neg, not_false_iff]
+    rw [List.getElem_append_right (by omega)]
+    exact h₂ ⟨i.val - tys₁.length, hlt⟩
+
+
+theorem SameTypes.cast
+  {tys₁ tys₂ : List Ty} {regs : Vector Register tys₁.length}
+  (hTys : tys₁ = tys₂) (hRegs : SameTypes tys₁ regs)
+:
+  SameTypes tys₂ (regs.cast (by rw [hTys]))
+:= by
+  subst hTys
+  exact hRegs
+
+
+/-- A register built as all-poison carries no pointer fragments at all,
+regardless of facet. -/
+
+theorem Register.poison_wf {w : Width} {f : Facet} (bytes : Vector UInt8 w.size) :
+    (mkReg w f (Grains.poison bytes)).WF := by
+  intro _
+  exact Grains.ofBytes_noFrag (bytes.map fun val => ⟨val, true⟩)
+
+
+/-- `poisonRegisters` builds one register per type in `tys`, in order. -/
+
+theorem poisonRegisters_sameTypes (tape : Tape UInt8) (tys : List Ty) :
+    SameTypes tys (poisonRegisters tape tys).2 := by
+  induction tys generalizing tape with
+  | nil =>
+    intro i
+    exact absurd i.isLt (by simp)
+  | cons ty tys ih =>
+    simp only [poisonRegisters]
+    exact SameTypes.append
+      (tys₁ := [ty])
+      (fun i => match i with
+        | ⟨0, _⟩ => ⟨rfl, Register.poison_wf _⟩
+        | ⟨_ + 1, hBound⟩ => by simp at hBound)
+      (ih (tape := (tape.ask ty.w.size).1))
 
 
 /-- Truthiness in `ite`: a set flag. Anything else is false. -/
@@ -260,72 +399,150 @@ def Register.truthy : Register → Bool
 def Grains.cons {n : Nat} (x : Grain) (xs : Grains n) : Grains (n+1) :=
   ⟨⟨#[x] ++ xs.data.toArray, by simp; omega⟩⟩
 
+def Byte.cons {n : Nat} (byte : Byte) (bytes : Vector Byte n) : Vector Byte (n+1) :=
+  (#v[byte] ++ bytes).cast (Nat.add_comm 1 n)
 
-def Grains.zext {n : Nat} (x : UInt8) : Grains n :=
-  ⟨Vector.ofFn (fun i => if i.val = 0 then .val x else .val 0)⟩
+theorem Grains.ofBytes_cons
+  {n : Nat} (byte : Byte) (bytes : Vector Byte n)
+:
+  Grains.ofBytes (Byte.cons byte bytes) = Grains.cons (.byte byte) (Grains.ofBytes bytes)
+:= by
+  ext i hi
+  cases i <;> simp [Grains.ofBytes, Byte.cons, Grains.cons]
 
 
-def Grains.zero (n : Nat) : Grains n := ⟨Vector.replicate n (.val 0)⟩
+/-- `b` zero-extended to `n` grains; the poison mark on `b` carries
+over to the result (zero padding does not clear it). -/
 
+def Grains.zext {n : Nat} (b : Byte) : Grains n :=
+  Grains.ofBytes (Vector.ofFn fun i => ⟨if i.val = 0 then b.val else 0, b.poisoned⟩)
+
+
+def Grains.zero (n : Nat) : Grains n := ⟨Vector.replicate n (.byte ⟨0, false⟩)⟩
+
+
+/-- If `g`'s grains hold no pointer fragment, neither does its head. -/
+
+theorem Grains.noFrag_head {n : Nat} {g : Grains (n+1)} (h : g.NoFrag) :
+    ∀ p i, g.data.head ≠ Grain.frag p i := by
+  intro p i heq
+  apply h p i
+  have hh : g.data.head = g.data[0] := by simp [Vector.head]
+  rw [hh] at heq
+  rw [← heq]
+  exact Vector.getElem_mem (by omega)
+
+
+/-- If `g`'s grains hold no pointer fragment, neither does its tail. -/
+
+theorem Grains.noFrag_tail {n : Nat} {g : Grains (n+1)} (h : g.NoFrag) :
+    g.tail.NoFrag := by
+  intro p i hmem
+  obtain ⟨j, hj, hv⟩ := Vector.getElem_of_mem hmem
+  have hshift : g.tail.data[j]'hj = g.data[j+1]'(by omega) := by
+    simp [Grains.tail, Vector.tail, Nat.add_comm]
+  exact h p i (hshift.symm.trans hv ▸ Vector.getElem_mem (show j+1 < n+1 by omega))
+
+
+/-- What adding two byte strings gives: the bytes of the sum and the flags. -/
+
+structure AluResult (n : Nat) where
+  bytes     : Vector Byte n
+  carry     : Fin 2
+  signedOvf : Fin 2
+  poisoned  : Bool
+
+
+/-- Sum and overflow flag. Both inputs carry no pointer fragment and
+the facet is not `raw`; the result is poisoned from the first poisoned
+byte (least significant) up, and so is the flag. -/
 
 def Grains.add
   {w : Width} (f : Facet) (g₁ g₂ : Grains w.size)
-: Grains w.size × Grains w.size :=
-  let (sumGrains, ovf, poisoned) :=
-    match f with
-    | .unsigned => unsignedGo g₁ g₂ 0
-    | .signed   => signedGo g₁ g₂ 0
-    | .raw      => (Grains.poison w.size, 0, true)
-  let ovfGrains : Grains w.size :=
-    if poisoned then Grains.poison w.size
-    else Grains.zext (UInt8.ofNat ovf.val)
-  (sumGrains, ovfGrains)
+  (hNumeric : f ≠ .raw)
+  (h₁ : g₁.NoFrag) (h₂ : g₂.NoFrag)
+: Grains w.size × Grains w.size
+:=
+  let result := go g₁ g₂ h₁ h₂ 0 0 false
+  let ovf : Fin 2 :=
+    match f, hNumeric with
+    | .unsigned, _        => result.carry
+    | .signed,   _        => result.signedOvf
+    | .raw,      hNumeric => absurd rfl hNumeric
+  (Grains.ofBytes result.bytes, Grains.zext ⟨UInt8.ofNat ovf.val, result.poisoned⟩)
 where
-  unsignedGo : {n : Nat} → Grains n → Grains n → Fin 2 → Grains n × Fin 2 × Bool
-    | 0,     _,  _,  carry => (⟨#v[]⟩, carry, false)
-    | n+1,   g₁, g₂, carry =>
-      match g₁.data.head, g₂.data.head with
-      | .val a, .val b =>
-        let total := a.toNat + b.toNat + carry.val
-        let (byte, carry') : UInt8 × Fin 2 :=
-          if total ≥ 256 then (UInt8.ofNat (total - 256), 1) else (UInt8.ofNat total, 0)
-        let (rest, carryOut, poisoned) := unsignedGo g₁.tail g₂.tail carry'
-        (Grains.cons (.val byte) rest, carryOut, poisoned)
-      | _, _ => (Grains.poison (n+1), carry, true)
-  signedGo : {n : Nat} → Grains n → Grains n → Fin 2 → Grains n × Fin 2 × Bool
-    | 0,     _,  _,  carry => (⟨#v[]⟩, carry, false)
-    | n+1,   g₁, g₂, carry =>
-      match g₁.data.head, g₂.data.head with
-      | .val a, .val b =>
-        let total := a.toNat + b.toNat + carry.val
-        let (byte, carry') : UInt8 × Fin 2 :=
-          if total ≥ 256 then (UInt8.ofNat (total - 256), 1) else (UInt8.ofNat total, 0)
-        match n with
-        | 0 =>
-          let signBit (x : UInt8) : Bool := 128 ≤ x.toNat
-          let ovf : Fin 2 := if signBit a == signBit b && signBit a != signBit byte then 1 else 0
-          (Grains.cons (.val byte) ⟨#v[]⟩, ovf, false)
-        | _ + 1 =>
-          let (rest, ovf, poisoned) := signedGo g₁.tail g₂.tail carry'
-          (Grains.cons (.val byte) rest, ovf, poisoned)
-      | _, _ => (Grains.poison (n+1), carry, true)
+  go
+  : {n : Nat} → (g₁ g₂ : Grains n) →
+    g₁.NoFrag → g₂.NoFrag →
+    Fin 2 → Fin 2 → Bool → AluResult n
+    | 0,   _,  _,  _,  _,  carry, signedOvf, poisoned => ⟨#v[], carry, signedOvf, poisoned⟩
+    | _+1, g₁, g₂, h₁, h₂, carry, _,         poisoned =>
+      let first  := g₁.data.head.toByte (Grains.noFrag_head h₁)
+      let second := g₂.data.head.toByte (Grains.noFrag_head h₂)
+      let total := first.val.toNat + second.val.toNat + carry.val
+      let (sum, carry') : UInt8 × Fin 2 :=
+        if total ≥ 256 then (UInt8.ofNat (total - 256), 1) else (UInt8.ofNat total, 0)
+      let signBit (x : UInt8) : Bool := 128 ≤ x.toNat
+      let signedOvf' : Fin 2 :=
+        if signBit first.val == signBit second.val && signBit first.val != signBit sum then 1 else 0
+      let poisoned' := poisoned || first.poisoned || second.poisoned
+      let rest :=
+        go g₁.tail g₂.tail (Grains.noFrag_tail h₁) (Grains.noFrag_tail h₂) carry' signedOvf' poisoned'
+      ⟨Byte.cons ⟨sum, poisoned'⟩ rest.bytes, rest.carry, rest.signedOvf, rest.poisoned⟩
 
 
-def Register.add (t : Ty) (r₁ r₂ : Register) (hTy₁ : r₁.ty = t) (hTy₂ : r₂.ty = t)
+/-- The sum `Grains.add` produces carries no pointer fragment. -/
+
+theorem Grains.add_sum_noFrag
+  {w : Width} (f : Facet) (g₁ g₂ : Grains w.size)
+  (hNumeric : f ≠ .raw)
+  (h₁ : g₁.NoFrag) (h₂ : g₂.NoFrag)
+: (Grains.add f g₁ g₂ hNumeric h₁ h₂).1.NoFrag := by
+  simp only [Grains.add]
+  exact Grains.ofBytes_noFrag _
+
+
+/-- The overflow flag `Grains.add` produces carries no pointer
+fragment: it is built from a plain byte via `zext`. -/
+
+theorem Grains.add_ovf_noFrag
+  {w : Width} (f : Facet) (g₁ g₂ : Grains w.size)
+  (hNumeric : f ≠ .raw)
+  (h₁ : g₁.NoFrag) (h₂ : g₂.NoFrag)
+: (Grains.add f g₁ g₂ hNumeric h₁ h₂).2.NoFrag := by
+  simp only [Grains.add, Grains.zext]
+  exact Grains.ofBytes_noFrag _
+
+
+def Register.add
+  (t : Ty) (r₁ r₂ : Register) (hTy₁ : r₁.ty = t) (hTy₂ : r₂.ty = t)
+  (hNumeric : t.f ≠ .raw) (hWF₁ : r₁.WF) (hWF₂ : r₂.WF)
 : Register × Register :=
   let g₁ : Grains t.w.size := hTy₁ ▸ r₁.grains
   let g₂ : Grains t.w.size := hTy₂ ▸ r₂.grains
-  let (sumGrains, ovfGrains) := Grains.add t.f g₁ g₂
+  have hFrag₁ : g₁.NoFrag := by
+    subst hTy₁; exact hWF₁ hNumeric
+  have hFrag₂ : g₂.NoFrag := by
+    subst hTy₂; exact hWF₂ hNumeric
+  let (sumGrains, ovfGrains) := Grains.add t.f g₁ g₂ hNumeric hFrag₁ hFrag₂
   (mkReg t.w t.f sumGrains, mkReg t.w t.f ovfGrains)
 
 
-theorem Register.add_types
+theorem Register.add_fits
   (t : Ty) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = t) (hTy₂ : r₂.ty = t)
+  (hNumeric : t.f ≠ .raw) (hWF₁ : r₁.WF) (hWF₂ : r₂.WF)
 :
-  (Register.add t r₁ r₂ hTy₁ hTy₂).1.ty = t ∧
-  (Register.add t r₁ r₂ hTy₁ hTy₂).2.ty = t
-:= ⟨rfl, rfl⟩
+  (Register.add t r₁ r₂ hTy₁ hTy₂ hNumeric hWF₁ hWF₂).1.Fits t ∧
+  (Register.add t r₁ r₂ hTy₁ hTy₂ hNumeric hWF₁ hWF₂).2.Fits t
+:= by
+  have hFrag₁ : (hTy₁ ▸ r₁.grains : Grains t.w.size).NoFrag := by
+    subst hTy₁; exact hWF₁ hNumeric
+  have hFrag₂ : (hTy₂ ▸ r₂.grains : Grains t.w.size).NoFrag := by
+    subst hTy₂; exact hWF₂ hNumeric
+  refine ⟨⟨rfl, ?_⟩, ⟨rfl, ?_⟩⟩ <;> intro _
+  · exact Grains.add_sum_noFrag t.f _ _ hNumeric hFrag₁ hFrag₂
+  · exact Grains.add_ovf_noFrag t.f _ _ hNumeric hFrag₁ hFrag₂
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -333,30 +550,6 @@ grain is poison. -/
 
 structure HeapBlock where
   grains : Array Grain
-
-
-/-- Answers read one after another; `counter` is the number of the
-next one. -/
-
-structure Tape (α : Type) where
-  answer  : Nat → α
-  counter : Nat
-
-
-/-- The next `n` answers, and the tape moved past them. -/
-
-def Tape.ask {α : Type} (tape : Tape α) (n : Nat) : Tape α × Vector α n :=
-  ({ tape with counter := tape.counter + n },
-    Vector.ofFn fun i => tape.answer (tape.counter + i.val))
-
-
-/-- Source of everything a program does not control: random bytes,
-allocation success, the contents of poison. -/
-
-structure Oracle where
-  random : Tape UInt8
-  alloc  : Tape Bool
-  poison : Tape UInt8
 
 
 /-- State of the machine: `heap` maps a block uid to its block, `none`
@@ -397,10 +590,11 @@ unaffected. -/
   simp [State.updateBlock, h]
 
 
-def State.alloc (st : State) (n : Nat) : State × BlockUid :=
+def State.alloc (st : State) {n : Nat} (bytes : Vector UInt8 n) : State × BlockUid :=
   let b : BlockUid := ⟨st.qHeapAllocs⟩
   let newState : State :=
-    { st.updateBlock b (some ⟨Array.replicate n .poison⟩) with qHeapAllocs := st.qHeapAllocs + 1 }
+    { st.updateBlock b (some ⟨(Grains.poison bytes).data.toArray⟩) with
+      qHeapAllocs := st.qHeapAllocs + 1 }
   (newState, b)
 
 /-- Block `b` is allocated. -/
@@ -435,7 +629,8 @@ theorem State.empty_WF : State.empty.WF := by
 /-- `alloc` only touches the fresh block and bumps the counter past it,
 so well-formedness is preserved. -/
 
-theorem State.alloc_WF (st : State) (n : Nat) : st.WF → (st.alloc n).1.WF := by
+theorem State.alloc_WF (st : State) {n : Nat} (bytes : Vector UInt8 n) :
+    st.WF → (st.alloc bytes).1.WF := by
   intro hwf c hc
   simp only [State.alloc] at hc ⊢
   by_cases h : c = (⟨st.qHeapAllocs⟩ : BlockUid)
@@ -470,9 +665,10 @@ theorem State.free_not_allocated (st : State) (b : BlockUid) (hb : st.Allocated 
 /-- `alloc` never hands out the uid of a live block: the fresh id it
 returns is unallocated right before the allocation happens. -/
 
-theorem State.alloc_fresh (st : State) (n : Nat) : st.WF → st.heap (st.alloc n).2 = none := by
+theorem State.alloc_fresh (st : State) {n : Nat} (bytes : Vector UInt8 n) :
+    st.WF → st.heap (st.alloc bytes).2 = none := by
   intro hwf
-  have h2 : (st.alloc n).2 = (⟨st.qHeapAllocs⟩ : BlockUid) := by simp [State.alloc]
+  have h2 : (st.alloc bytes).2 = (⟨st.qHeapAllocs⟩ : BlockUid) := by simp [State.alloc]
   rw [h2]
   exact hwf _ (Nat.le_refl _)
 
@@ -553,13 +749,15 @@ inductive Endian
 
 
 /-- The register of width `w` and facet `f` built from the `w.size`
-grains at `p` in `block`. Grains past the end default to `poison`,
-unreachable once `inbound`/`aligned` hold. `little` reads memory in
-register order, `big` reverses it. -/
+grains at `p` in `block`. `little` reads memory in register order,
+`big` reverses it. -/
 
-def loadVal (e : Endian) (p : Pointer) (w : Width) (f : Facet) (block : HeapBlock) : Register :=
+def loadVal
+  (e : Endian) (p : Pointer) (w : Width) (f : Facet) (block : HeapBlock)
+  (hInbound : p.offset + w.size ≤ block.grains.size)
+: Register :=
   let memGrains : Grains w.size :=
-    ⟨Vector.ofFn (fun j : Fin w.size => block.grains.getD (p.offset + j.val) .poison)⟩
+    ⟨Vector.ofFn fun j : Fin w.size => block.grains[p.offset + j.val]'(by omega)⟩
   let regGrains : Grains w.size :=
     match e with
     | .little => memGrains
@@ -624,6 +822,18 @@ theorem VM.run_bind
   cases result <;> rfl
 
 
+/-- `get` returns the state and the oracle and changes nothing. -/
+
+theorem VM.run_get (st : State) (oracle : Oracle) :
+    (get : VM (State × Oracle)).run st oracle = (.ok (st, oracle), st, oracle) := rfl
+
+
+/-- `set` replaces both the state and the oracle. -/
+
+theorem VM.run_set (s : State × Oracle) (st : State) (oracle : Oracle) :
+    (set s : VM Unit).run st oracle = (.ok (), s.1, s.2) := rfl
+
+
 /-- Instructions of the machine. -/
 
 inductive Instruction
@@ -654,25 +864,29 @@ def Instruction.signature : Instruction → Signature
 
 def Instruction.plan.add (t : Ty)
   (inps : Vector Register 2) (hInpTypes : SameTypes [t, t] inps)
+  (hNumeric : t.f ≠ .raw)
 : VM { outs : Vector Register 2 // SameTypes [t, t] outs } :=
-  let hFirst  := hInpTypes ⟨0, by simp⟩
-  let hSecond := hInpTypes ⟨1, by simp⟩
-  let result  := Register.add t inps[0] inps[1] hFirst hSecond
-  have hResultTypes := Register.add_types t inps[0] inps[1] hFirst hSecond
+  let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
+  let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
+  let hWF₁    := (hInpTypes ⟨0, by simp⟩).wf
+  let hWF₂    := (hInpTypes ⟨1, by simp⟩).wf
+  let result  := Register.add t inps[0] inps[1] hFirst hSecond hNumeric hWF₁ hWF₂
+  have hFits := Register.add_fits t inps[0] inps[1] hFirst hSecond hNumeric hWF₁ hWF₂
   have hOutTypes : SameTypes [t, t] #v[result.1, result.2] :=
-    SameTypes.pair hResultTypes.1 hResultTypes.2
+    SameTypes.pair hFits.1 hFits.2
   pure ⟨#v[result.1, result.2], hOutTypes⟩
 
 
 def Instruction.plan (_e : Endian)
   (instr : Instruction) (params : instr.signature.Params)
+  (hGuard : instr.signature.guard params)
   (inps : Vector Register (instr.signature.inps params).length)
   (hInpTypes : SameTypes (instr.signature.inps params) inps)
 : VM { outs : Vector Register (instr.signature.outs params).length //
        SameTypes (instr.signature.outs params) outs } :=
-  match instr, params, inps, hInpTypes with
-  | .add, t, inps, hInpTypes => Instruction.plan.add t inps hInpTypes
-  | _,    _, _,    _         => throw .ub
+  match instr, params, hGuard, inps, hInpTypes with
+  | .add, t, hGuard, inps, hInpTypes => Instruction.plan.add t inps hInpTypes hGuard
+  | _,    _, _,      _,    _         => throw .ub
 
 
 structure Frame where
@@ -769,7 +983,7 @@ theorem Frame.scatter_sameTypes {frame : Frame}
   (slots : List (Slot frame))
   (values : Vector Register slots.length)
   (hRegs : SameTypes frame.vars regs)
-  (hVals : ∀ i : Fin slots.length, values[i].ty = frame.vars[slots[i]])
+  (hVals : ∀ i : Fin slots.length, values[i].Fits frame.vars[slots[i]])
 : SameTypes frame.vars (Frame.scatter regs slots values)
 := by
   induction slots generalizing regs with
@@ -861,24 +1075,23 @@ theorem Stmt.outs_length {frame : Frame} (s : Stmt frame) :
   simpa using (congrArg List.length s.property.same_outs).symm
 
 
-theorem Stmt.outs_types {frame : Frame} (s : Stmt frame)
+theorem Stmt.outs_fit {frame : Frame} (s : Stmt frame)
   (outs : Vector Register (s.instr.signature.outs s.params).length)
   (hOutTypes : SameTypes (s.instr.signature.outs s.params) outs)
 : ∀ i : Fin s.outs.length,
-    (outs.cast s.outs_length)[i].ty
-      = frame.vars[s.outs[i]]
+    (outs.cast s.outs_length)[i].Fits frame.vars[s.outs[i]]
 := by
   intro i
   have hOutsLenEq := s.outs_length.symm
   have hIdxLt : i.val < (s.instr.signature.outs s.params).length := by omega
-  have hOutTy := hOutTypes ⟨i.val, hIdxLt⟩
+  have hFit := hOutTypes ⟨i.val, hIdxLt⟩
   have hCast : (outs.cast s.outs_length)[i] = _ :=
     Vector.getElem_cast i.isLt
   rw [hCast]
   have hMap : (s.outs.map frame.vars.get)[i.val]'(by simp) = frame.vars[s.outs[i.val]] :=
     List.getElem_map frame.vars.get
   have hMapElemEq := List.getElem_of_eq s.property.same_outs (i := i.val) (by simp)
-  simpa [hMapElemEq.symm.trans hMap] using hOutTy
+  simpa [hMapElemEq.symm.trans hMap] using hFit
 
 
 theorem Stmt.inps_length {frame : Frame} (s : Stmt frame) :
@@ -886,7 +1099,7 @@ theorem Stmt.inps_length {frame : Frame} (s : Stmt frame) :
   simpa using congrArg List.length s.property.same_inps
 
 
-theorem Stmt.inps_types {frame : Frame} (s : Stmt frame)
+theorem Stmt.inps_fit {frame : Frame} (s : Stmt frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : SameTypes (s.instr.signature.inps s.params) ((Frame.gather regs s.inps).cast s.inps_length)
@@ -903,12 +1116,12 @@ theorem Stmt.inps_types {frame : Frame} (s : Stmt frame)
       = regs[s.inps[(i : Nat)]'hIdxLt] := by
     simp [Frame.gather, Vector.getElem_ofFn]
   rw [hGather]
-  have hRegTy := hTypes (s.inps[(i : Nat)]'hIdxLt)
+  have hFits := hTypes (s.inps[(i : Nat)]'hIdxLt)
   have hMap : (s.inps.map frame.vars.get)[(i : Nat)]'(by simpa using hIdxLt)
       = frame.vars[s.inps[(i : Nat)]'hIdxLt] :=
     List.getElem_map frame.vars.get
   have hMapElemEq := List.getElem_of_eq s.property.same_inps (i := (i : Nat)) (by simpa using hIdxLt)
-  simpa [hMap.symm.trans hMapElemEq] using hRegTy
+  simpa [hMap.symm.trans hMapElemEq] using hFits
 
 
 def Stmt.plan
@@ -917,11 +1130,12 @@ def Stmt.plan
   (hTypes : SameTypes frame.vars regs)
 : VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } := do
   let inps := (Frame.gather regs s.inps).cast s.inps_length
-  let ⟨outs, hOutTypes⟩ ← Instruction.plan e s.instr s.params inps (s.inps_types regs hTypes)
-  have hOutFrameTypes := s.outs_types outs hOutTypes
+  let ⟨outs, hOutTypes⟩ ←
+    Instruction.plan e s.instr s.params s.property.valid_params inps (s.inps_fit regs hTypes)
+  have hOutsFit := s.outs_fit outs hOutTypes
   let outs := outs.cast s.outs_length
   pure ⟨Frame.scatter regs s.outs outs,
-    Frame.scatter_sameTypes regs s.outs outs hTypes hOutFrameTypes⟩
+    Frame.scatter_sameTypes regs s.outs outs hTypes hOutsFit⟩
 
 
 abbrev Body (frame : Frame) : Type := List (Stmt frame)
@@ -1078,11 +1292,14 @@ def Fn.outputNames (f : Fn) (stmt : Stmt f.frame) : List (Option String) :=
   stmt.outs.map fun slot => f.val.legend[slot]
 
 
-def Fn.enter (f : Fn) (args : Vector Register f.frame.args.length)
-  (slot : Slot f.frame) : Register :=
-  if h : slot.val < f.frame.args.length
-    then args[slot.val]
-    else mkReg f.frame.vars[slot].w f.frame.vars[slot].f Poison.mk
+/-- Arguments fill the leading cells; `rets` and `auxs` start as poison,
+each byte read off `oracle.poison` in turn. Only `oracle` changes. -/
+
+def Fn.enter (f : Fn) (args : Vector Register f.frame.args.length) (oracle : Oracle)
+: Oracle × Vector Register f.frame.vars.length :=
+  let (poison, locals) := poisonRegisters oracle.poison (f.frame.rets ++ f.frame.auxs)
+  ({ oracle with poison := poison },
+    (args ++ locals).cast (by simp only [Frame.vars, List.length_append]; omega))
 
 def Fn.leave (f : Fn) (regs' : Vector Register f.frame.vars.length)
   (i : Fin f.frame.rets.length) : Register :=
@@ -1093,22 +1310,11 @@ theorem Fn.enter_types
   (f : Fn)
   (args : Vector Register f.frame.args.length)
   (hArgTypes : SameTypes f.frame.args args)
+  (oracle : Oracle)
 :
-  SameTypes f.frame.vars (Vector.ofFn (Fn.enter f args))
-:= by
-  intro i
-  simp only [Fin.getElem_fin, Vector.getElem_ofFn, Fin.eta]
-  unfold Fn.enter
-  by_cases hIsArg : i.val < f.frame.args.length
-  · simp only [hIsArg, dif_pos]
-    have hArgTy := hArgTypes ⟨i.val, hIsArg⟩
-    simp only [Fin.getElem_fin] at hArgTy
-    rw [hArgTy]
-    simp only [Frame.vars]
-    rw [List.getElem_append_left (by simp only [List.length_append]; omega)]
-    rw [List.getElem_append_left hIsArg]
-  · simp only [hIsArg]
-    rfl
+  SameTypes f.frame.vars (f.enter args oracle).2
+:= SameTypes.cast (List.append_assoc ..).symm
+    (SameTypes.append hArgTypes (poisonRegisters_sameTypes oracle.poison _))
 
 
 def Fn.plan
@@ -1116,8 +1322,10 @@ def Fn.plan
   (args : Vector Register f.frame.args.length)
   (hArgTypes : SameTypes f.frame.args args)
 : VM (Vector Register f.frame.rets.length) := do
-  let regs := Vector.ofFn (Fn.enter f args)
-  let regs' ← Monda.plan e f.body regs (Fn.enter_types f args hArgTypes)
+  let (st, oracle) ← get
+  let entered := f.enter args oracle
+  set (st, entered.1)
+  let regs' ← Monda.plan e f.body entered.2 (Fn.enter_types f args hArgTypes oracle)
   pure (Vector.ofFn (Fn.leave f regs'))
 
 
@@ -1147,16 +1355,16 @@ theorem Fn.ahalts_of_body
   (P : Vector Register f.frame.args.length → State → Prop)
 :
   Body.AHalts e
-    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.enter f args) ∧ P args st)
+    (fun regs st => ∃ args oracle, regs = (f.enter args oracle).2 ∧ P args st)
     f.body →
   Fn.AHalts e f P
 := by
   intro hFrameAHalts args hArgTypes st oracle hP
-  have hTypes := Fn.enter_types f args hArgTypes
+  have hTypes := Fn.enter_types f args hArgTypes oracle
   obtain ⟨regs', st', oracle', hrun⟩ :=
-    hFrameAHalts (Vector.ofFn (Fn.enter f args)) hTypes st oracle ⟨args, rfl, hP⟩
+    hFrameAHalts (f.enter args oracle).2 hTypes st (f.enter args oracle).1 ⟨args, oracle, rfl, hP⟩
   refine ⟨Vector.ofFn (Fn.leave f regs'), st', oracle', ?_⟩
-  simp only [Fn.plan, VM.run_bind, hrun]
+  simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hrun]
   rfl
 
 theorem Fn.triple_of_body
@@ -1165,21 +1373,21 @@ theorem Fn.triple_of_body
   (Q : Vector Register f.frame.rets.length → State → Prop)
 :
   Body.Triple e
-    (fun regs st => ∃ args, regs = Vector.ofFn (Fn.enter f args) ∧ P args st)
+    (fun regs st => ∃ args oracle, regs = (f.enter args oracle).2 ∧ P args st)
     f.body
     (fun regs st => Q (Vector.ofFn (Fn.leave f regs)) st) →
   Fn.Triple e f P Q
 := by
   intro hFrameTriple args hArgTypes st oracle hP rets st' oracle' hrun
-  have hTypes := Fn.enter_types f args hArgTypes
-  rcases hStep : (Monda.plan e f.body (Vector.ofFn (Fn.enter f args)) hTypes).run st oracle
+  have hTypes := Fn.enter_types f args hArgTypes oracle
+  rcases hStep : (Monda.plan e f.body (f.enter args oracle).2 hTypes).run st (f.enter args oracle).1
     with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok regs' =>
     have hFullRun :
         (f.plan e args hArgTypes).run st oracle
           = (.ok (Vector.ofFn (Fn.leave f regs')), st₁, oracle₁) := by
-      simp only [Fn.plan, VM.run_bind, hStep]
+      simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hStep]
       rfl
     rw [hFullRun] at hrun
     injection hrun with hv hRest
@@ -1188,10 +1396,11 @@ theorem Fn.triple_of_body
     subst hv
     subst hst
     subst hOracle
-    exact hFrameTriple (Vector.ofFn (Fn.enter f args)) hTypes st oracle ⟨args, rfl, hP⟩ regs' st₁ oracle₁ hStep
+    exact hFrameTriple (f.enter args oracle).2 hTypes st (f.enter args oracle).1
+      ⟨args, oracle, rfl, hP⟩ regs' st₁ oracle₁ hStep
   | error stop =>
     have hFullRun : (f.plan e args hArgTypes).run st oracle = (.error stop, st₁, oracle₁) := by
-      simp only [Fn.plan, VM.run_bind, hStep]
+      simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hStep]
     rw [hFullRun] at hrun
     simp at hrun
 
@@ -1208,16 +1417,17 @@ def Inventory.enter
 theorem Inventory.describes_enter
   (f : Fn)
   (args : Vector Register f.frame.args.length)
+  (oracle : Oracle)
 :
-  (Inventory.enter f args).Describes (Vector.ofFn (Fn.enter f args))
+  (Inventory.enter f args).Describes (f.enter args oracle).2
 := by
   intro slot reg hslot
   unfold Inventory.enter at hslot
   simp only [Fin.getElem_fin, Vector.getElem_ofFn] at hslot
-  unfold Fn.enter
-  simp only [Fin.getElem_fin, Vector.getElem_ofFn]
+  simp only [Fn.enter, Fin.getElem_fin, Vector.getElem_cast]
   by_cases hIsArg : slot.val < f.frame.args.length
-  · rw [dif_pos hIsArg] at hslot ⊢
+  · rw [dif_pos hIsArg] at hslot
+    rw [Vector.getElem_append_left hIsArg]
     exact Option.some.inj hslot
   · rw [dif_neg hIsArg] at hslot
     simp at hslot
@@ -1236,8 +1446,8 @@ theorem Fn.triple_of_inventory
 := by
   apply Fn.triple_of_body
   intro regs hTypes st oracle hP
-  obtain ⟨args, rfl, hPargs⟩ := hP
-  exact hBody args st hPargs (Vector.ofFn (Fn.enter f args)) hTypes st oracle (Inventory.describes_enter f args)
+  obtain ⟨args, oracle', rfl, hPargs⟩ := hP
+  exact hBody args st hPargs (f.enter args oracle').2 hTypes st oracle (Inventory.describes_enter f args oracle')
 
 open Lean Meta in
 partial def readEntries (list : Expr) : MetaM (List Expr) := do
@@ -1388,9 +1598,10 @@ elab_rules : term
 
 theorem Grains.toNat_cons
   {n : Nat} (b : UInt8) (xs : Grains n)
-: Grains.toNat (Grains.cons (.val b) xs) = (Grains.toNat xs).map (fun r => b.toNat + 256 * r) := by
-  have hh : (Grains.cons (.val b) xs).data.head = .val b := by simp [Grains.cons, Vector.head]
-  have ht : (Grains.cons (.val b) xs).tail = xs := by
+: Grains.toNat (Grains.cons (.byte ⟨b, false⟩) xs) = (Grains.toNat xs).map (fun r => b.toNat + 256 * r) := by
+  have hh : (Grains.cons (.byte ⟨b, false⟩) xs).data.head = .byte ⟨b, false⟩ := by
+    simp [Grains.cons, Vector.head]
+  have ht : (Grains.cons (.byte ⟨b, false⟩) xs).tail = xs := by
     ext i hi
     simp [Grains.tail, Grains.cons]
   rw [Grains.toNat, hh, ht]
@@ -1399,7 +1610,7 @@ theorem Grains.toNat_zero (n : Nat) : Grains.toNat (Grains.zero n) = some 0 := b
   induction n with
   | zero => rfl
   | succ n ih =>
-    have he : Grains.zero (n+1) = Grains.cons (Grain.val 0) (Grains.zero n) := by
+    have he : Grains.zero (n+1) = Grains.cons (Grain.byte ⟨0, false⟩) (Grains.zero n) := by
       simp only [Grains.zero, Grains.cons, Grains.mk.injEq]
       ext i hi
       simp [Array.getElem_append, Array.getElem_replicate]
@@ -1408,126 +1619,123 @@ theorem Grains.toNat_zero (n : Nat) : Grains.toNat (Grains.zero n) = some 0 := b
 
 theorem Grains.toNat_zext
   (w : Width) (x : UInt8)
-: Grains.toNat (Grains.zext (n := w.size) x)
+: Grains.toNat (Grains.zext (n := w.size) ⟨x, false⟩)
   = some x.toNat := by
   obtain ⟨k, hk⟩ := w.size_succ
   generalize hn : w.size = n at hk ⊢
   subst hk
   clear hn
-  have he : Grains.zext (n := k+1) x
-      = Grains.cons (Grain.val x) (Grains.zero k) := by
-    simp only [Grains.zext, Grains.cons, Grains.zero, Grains.mk.injEq]
+  have he : Grains.zext (n := k+1) (⟨x, false⟩ : Byte)
+      = Grains.cons (Grain.byte ⟨x, false⟩) (Grains.zero k) := by
+    simp only [Grains.zext, Grains.ofBytes, Grains.cons, Grains.zero, Grains.mk.injEq]
     ext i hi
-    simp [Array.getElem_append, Array.getElem_replicate]
+    by_cases hi0 : i = 0 <;> simp [hi0, Array.getElem_append, Array.getElem_replicate]
   rw [he, Grains.toNat_cons, Grains.toNat_zero]
   rfl
 
-theorem Grains.add.unsignedGo_sum
-  {n : Nat} {g₁ g₂ : Grains n} {c : Fin 2} {a b s : Nat}
+
+theorem Grains.toNat_split
+  {n : Nat} {grains : Grains (n+1)} {value : Nat}
+  (hValue : grains.toNat = some value)
+:
+  ∃ byte rest,
+    grains.data.head = .byte ⟨byte, false⟩ ∧
+    grains.tail.toNat = some rest ∧
+    value = byte.toNat + 256 * rest
+:= by
+  cases hHead : grains.data.head with
+  | frag p i => simp [Grains.toNat, hHead] at hValue
+  | byte b =>
+    obtain ⟨byteVal, poisoned⟩ := b
+    cases poisoned with
+    | true => simp [Grains.toNat, hHead] at hValue
+    | false =>
+      simp [Grains.toNat, hHead] at hValue
+      obtain ⟨rest, hRest, hEq⟩ := hValue
+      exact ⟨byteVal, rest, rfl, hRest, by omega⟩
+
+theorem Grains.add.go_sum
+  {n : Nat} {g₁ g₂ : Grains n}
+  (hf₁ : g₁.NoFrag) (hf₂ : g₂.NoFrag)
+  {carry₀ signedOvf₀ : Fin 2} {a b : Nat}
   (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
-  (hs : Grains.toNat (Grains.add.unsignedGo g₁ g₂ c).1 = some s)
-: a + b + c.val = s + 256 ^ n * (Grains.add.unsignedGo g₁ g₂ c).2.1.val := by
-  induction n generalizing c a b s with
+:
+  let result := Grains.add.go g₁ g₂ hf₁ hf₂ carry₀ signedOvf₀ false
+  result.poisoned = false ∧
+  ∃ s, Grains.toNat (Grains.ofBytes result.bytes) = some s ∧
+    a + b + carry₀.val = s + 256 ^ n * result.carry.val
+:= by
+  induction n generalizing carry₀ signedOvf₀ a b with
   | zero =>
-      simp [Grains.toNat, Grains.add.unsignedGo] at h₁ h₂ hs ⊢
-      omega
+      simp [Grains.toNat] at h₁ h₂
+      refine ⟨rfl, 0, ?_, ?_⟩
+      · simp [Grains.toNat]
+      · simp [Grains.add.go]
+        omega
   | succ n ih =>
-      cases hx : g₁.data.head <;> simp [Grains.toNat, hx] at h₁
-      rename_i x
-      obtain ⟨a₁, ha₁, rfl⟩ := h₁
-      cases hy : g₂.data.head <;> simp [Grains.toNat, hy] at h₂
-      rename_i y
-      obtain ⟨b₁, hb₁, rfl⟩ := h₂
-      by_cases hc : 256 ≤ x.toNat + y.toNat + c.val
+      obtain ⟨first, firstRest, headFirst, hFirst, rfl⟩ := Grains.toNat_split h₁
+      obtain ⟨second, secondRest, headSecond, hSecond, rfl⟩ := Grains.toNat_split h₂
+      by_cases hcarry : 256 ≤ first.toNat + second.toNat + carry₀.val
       all_goals
-        simp [Grains.add.unsignedGo, hx, hy, hc] at hs ⊢
-        simp [Grains.toNat_cons] at hs
-        obtain ⟨s₁, hs₁, rfl⟩ := hs
-        have hih := ih ha₁ hb₁ hs₁
-        have := x.toNat_lt
-        have := y.toNat_lt
-        generalize (Grains.add.unsignedGo _ _ _).2.fst = k at hih ⊢
+        obtain ⟨hpoisoned, sumRest, hSum, hEq⟩ :=
+          ih (Grains.noFrag_tail hf₁) (Grains.noFrag_tail hf₂) hFirst hSecond
+        simp [Grains.add.go, Grain.toByte_eq headFirst, Grain.toByte_eq headSecond, hcarry,
+          Grains.ofBytes_cons, Grains.toNat_cons]
+        refine ⟨hpoisoned, _, ⟨sumRest, hSum, rfl⟩, ?_⟩
+        have := first.toNat_lt
+        have := second.toNat_lt
+        generalize (Grains.add.go _ _ _ _ _ _ _).carry = carryOut at hEq ⊢
         rw [Nat.pow_succ, Nat.mul_right_comm]
         omega
 
 theorem Grains.add_unsigned
-  {w : Width} {g₁ g₂ : Grains w.size} {a b s o : Nat}
+  {w : Width} {g₁ g₂ : Grains w.size}
+  (hf₁ : g₁.NoFrag) (hf₂ : g₂.NoFrag)
+  {a b : Nat}
   (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
-  (hs : Grains.toNat (Grains.add .unsigned g₁ g₂).1 = some s)
-  (ho : Grains.toNat (Grains.add .unsigned g₁ g₂).2 = some o)
-: a + b = s + 256 ^ w.size * o := by
-  simp only [Grains.add] at hs ho
-  split at ho
-  . obtain ⟨k, hk⟩ := w.size_succ
-    rw [hk] at ho
-    simp [Grains.toNat, Grains.poison, Vector.head] at ho
-  . have hsum := Grains.add.unsignedGo_sum h₁ h₂ hs
-    generalize (Grains.add.unsignedGo g₁ g₂ 0).2.fst = c at hsum ho
-    rw [Grains.toNat_zext] at ho
-    simp at ho
-    subst ho
-    have hlt := c.isLt
-    have hmod : (c:Nat) % 256 = c.val := by omega
-    rw [hmod]
-    omega
-
-theorem Grains.add.unsignedGo_some
-  {n : Nat} {g₁ g₂ : Grains n} {c : Fin 2} {a b : Nat}
-  (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
-: (∃ s, Grains.toNat (Grains.add.unsignedGo g₁ g₂ c).1 = some s) ∧
-  (Grains.add.unsignedGo g₁ g₂ c).2.2 = false := by
-  induction n generalizing c a b with
-  | zero => simp [Grains.add.unsignedGo, Grains.toNat]
-  | succ n ih =>
-    cases hx : g₁.data.head <;> simp [Grains.toNat, hx] at h₁
-    rename_i x
-    obtain ⟨a₁, ha₁, rfl⟩ := h₁
-    cases hy : g₂.data.head <;> simp [Grains.toNat, hy] at h₂
-    rename_i y
-    obtain ⟨b₁, hb₁, rfl⟩ := h₂
-    by_cases hc : 256 ≤ x.toNat + y.toNat + c.val
-    all_goals
-      simp [Grains.add.unsignedGo, hx, hy, hc, Grains.toNat_cons]
-      obtain ⟨⟨s₁, hs₁⟩, hp⟩ := ih ha₁ hb₁
-      exact ⟨⟨_, s₁, hs₁, rfl⟩, hp⟩
-
-theorem Grains.add_unsigned_some
-  {w : Width} {g₁ g₂ : Grains w.size} {a b : Nat}
-  (h₁ : Grains.toNat g₁ = some a) (h₂ : Grains.toNat g₂ = some b)
-: ∃ s o,
-    Grains.toNat (Grains.add .unsigned g₁ g₂).1 = some s ∧
-    Grains.toNat (Grains.add .unsigned g₁ g₂).2 = some o
+:
+  ∃ s o,
+    Grains.toNat (Grains.add .unsigned g₁ g₂ (by decide) hf₁ hf₂).1 = some s ∧
+    Grains.toNat (Grains.add .unsigned g₁ g₂ (by decide) hf₁ hf₂).2 = some o ∧
+    a + b = s + 256 ^ w.size * o
 := by
-  obtain ⟨⟨s, hs⟩, hp⟩ := Grains.add.unsignedGo_some (c := 0) h₁ h₂
-  refine ⟨s, (Grains.add.unsignedGo g₁ g₂ 0).2.1.val, ?_, ?_⟩
-  . simp only [Grains.add]
+  obtain ⟨hpoisoned, s, hs, heq⟩ :=
+    Grains.add.go_sum hf₁ hf₂ (carry₀ := 0) (signedOvf₀ := 0) h₁ h₂
+  refine ⟨s, (Grains.add.go g₁ g₂ hf₁ hf₂ 0 0 false).carry.val, ?_, ?_, ?_⟩
+  · simp only [Grains.add]
     exact hs
-  . simp [Grains.add, hp]
-    generalize (Grains.add.unsignedGo g₁ g₂ 0).2.fst = c
+  · simp only [Grains.add, hpoisoned]
+    generalize (Grains.add.go g₁ g₂ hf₁ hf₂ 0 0 false).carry = c
     rw [Grains.toNat_zext]
     have hlt := c.isLt
     simp
     omega
+  · simpa using heq
 
 theorem Register.add_unsigned
   {t : Ty} {r₁ r₂ sum ovf : Register} {a b : Nat}
   (hTy₁ : r₁.ty = t) (hTy₂ : r₂.ty = t)
   (hu : t.f = .unsigned)
+  (hWF₁ : r₁.WF) (hWF₂ : r₂.WF)
   (hv₁ : r₁.grains.toNat = some a) (hv₂ : r₂.grains.toNat = some b)
 :
-  Register.add t r₁ r₂ hTy₁ hTy₂ = (sum, ovf) →
+  Register.add t r₁ r₂ hTy₁ hTy₂ (hu ▸ (by decide)) hWF₁ hWF₂ = (sum, ovf) →
   ∃ s o, sum.Holds t s ∧ ovf.Holds t o ∧ a + b = s + 256 ^ t.w.size * o
 := by
   intro heq
   have hg₁ : Grains.toNat (hTy₁ ▸ r₁.grains) = some a := by subst hTy₁; exact hv₁
   have hg₂ : Grains.toNat (hTy₂ ▸ r₂.grains) = some b := by subst hTy₂; exact hv₂
+  have hf₁ : (hTy₁ ▸ r₁.grains : Grains t.w.size).NoFrag := by
+    subst hTy₁; exact hWF₁ (hu ▸ (by decide))
+  have hf₂ : (hTy₂ ▸ r₂.grains : Grains t.w.size).NoFrag := by
+    subst hTy₂; exact hWF₂ (hu ▸ (by decide))
   have htu : (⟨t.w, Facet.unsigned⟩ : Ty) = t := by rw [← hu]
   simp only [Register.add, hu] at heq
   injection heq with hsum hovf
   subst hsum
   subst hovf
-  obtain ⟨s, o, hs', ho'⟩ := Grains.add_unsigned_some hg₁ hg₂
-  exact ⟨s, o, ⟨htu, hs'⟩, ⟨htu, ho'⟩, Grains.add_unsigned hg₁ hg₂ hs' ho'⟩
+  obtain ⟨s, o, hs', ho', heq⟩ := Grains.add_unsigned hf₁ hf₂ hg₁ hg₂
+  exact ⟨s, o, ⟨htu, hs'⟩, ⟨htu, ho'⟩, heq⟩
 
 theorem plan_add
   (e : Endian) {frame : Frame}
@@ -1539,8 +1747,10 @@ theorem plan_add
 :
   (plan e [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩] regs hTypes).run st oracle
     = (.ok (Frame.scatter regs [i₃, i₄]
-        #v[(Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂).1,
-           (Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂).2]), st, oracle)
+        #v[(Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂
+              hwf.valid_params (hTypes i₁).wf (hTypes i₂).wf).1,
+           (Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂
+              hwf.valid_params (hTypes i₁).wf (hTypes i₂).wf).2]), st, oracle)
 := rfl
 
 theorem Body.ahalts_add
@@ -1553,8 +1763,8 @@ theorem Body.ahalts_add
   intro regs hTypes st oracle hP
   have hInps := hwf.same_inps
   simp [Instruction.signature, Signature.add] at hInps
-  have hTy₁ : regs[i₁].ty = t := by rw [hTypes i₁]; simpa using hInps.1
-  have hTy₂ : regs[i₂].ty = t := by rw [hTypes i₂]; simpa using hInps.2
+  have hTy₁ : regs[i₁].ty = t := by rw [(hTypes i₁).same_ty]; simpa using hInps.1
+  have hTy₂ : regs[i₂].ty = t := by rw [(hTypes i₂).same_ty]; simpa using hInps.2
   exact ⟨_, st, oracle, plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hTy₁ hTy₂ st oracle⟩
 
 theorem Body.triple_add_unsigned_wp
@@ -1579,7 +1789,9 @@ theorem Body.triple_add_unsigned_wp
   subst hregs
   subst hst'
   subst hOracle
-  obtain ⟨s, o, hs, ho, hsum⟩ := Register.add_unsigned hx.same_ty hy.same_ty hu hx.same_value hy.same_value rfl
+  obtain ⟨s, o, hs, ho, hsum⟩ :=
+    Register.add_unsigned hx.same_ty hy.same_ty hu
+      (hTypes i₁).wf (hTypes i₂).wf hx.same_value hy.same_value rfl
   exact hcont _ _ s o hs ho hsum
 
 theorem Body.triple_add_unsigned_inventory
