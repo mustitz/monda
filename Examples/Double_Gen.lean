@@ -76,10 +76,9 @@ theorem double_u32_spec_inventory
 := by
   apply Fn.triple_of_inventory
   rintro args st ⟨rfl, ha, hlt⟩
-  refine Body.triple_add_unsigned_inventory e _ [] _ _ .u32
-    _ _ _ _ _ _ _ _ rfl (by decide) rfl rfl ha ha ?_
+  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl ha ha ?_
   intro sum ovf sum' ovf' hSum hOvf hRel
-  refine Body.triple_nil_inventory e double_u32 (double_u32_post a') _ ?_
+  refine Body.triple_nil_inventory e double_u32 (double_u32_post a') ?_
   intro rets st hLeave
   have hRet : rets[0] = sum := hLeave ⟨0, by decide⟩ sum rfl
   simp [Width.size] at hRel

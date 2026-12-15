@@ -1206,7 +1206,7 @@ def Inventory.leave
 theorem Body.triple_nil_inventory
   (e : Endian) (f : Fn)
   (Q : Vector Register f.frame.rets.length → State → Prop)
-  (inventory : Inventory f.frame)
+  {inventory : Inventory f.frame}
   (hPost : ∀ rets st,
     (∀ i reg, Inventory.leave f inventory i = some reg → rets[i] = reg) →
     Q rets st)
@@ -1512,14 +1512,14 @@ theorem Body.triple_add_unsigned_sp
 theorem Body.triple_add_unsigned_inventory
   (e : Endian)
   {frame : Frame}
-  (Q : Frame.Assert frame)
-  (rest : Body frame)
-  (inventory : Inventory frame)
-  (stmt : Stmt frame)
-  (t : Ty)
-  (i₁ i₂ i₃ i₄ : Slot frame)
-  (a b : Register)
-  (a' b' : Nat)
+  {Q : Frame.Assert frame}
+  {rest : Body frame}
+  {inventory : Inventory frame}
+  {stmt : Stmt frame}
+  {t : Ty}
+  {i₁ i₂ i₃ i₄ : Slot frame}
+  {a b : Register}
+  {a' b' : Nat}
   (hAdd : stmt.val = ⟨.add, t, [i₁, i₂], [i₃, i₄]⟩)
   (hu : t.f = .unsigned)
   (ha : inventory[i₁] = some a)
