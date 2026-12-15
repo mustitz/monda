@@ -108,11 +108,10 @@ theorem triple_u32_spec_inventory
 :
   Fn.Triple e triple_u32 (triple_u32_pre a a') (triple_u32_post a')
 := by
-  apply Fn.triple_of_inventory
-  rintro args st ⟨rfl, ha, hlt⟩
-  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl ha ha ?_
+  step_enter
+  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl (by assumption) (by assumption) ?_
   intro doubled ovf₁ doubled' ovf₁' hDoubled hOvf₁ hRel₁
-  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl hDoubled ha ?_
+  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl hDoubled (by assumption) ?_
   intro tripled ovf₂ tripled' ovf₂' hTripled hOvf₂ hRel₂
   refine Body.triple_nil_inventory e triple_u32 (triple_u32_post a') ?_
   intro rets st hLeave

@@ -1195,6 +1195,12 @@ theorem Fn.triple_of_inventory
   obtain ⟨args, rfl, hPargs⟩ := hP
   exact hBody args st hPargs (Vector.ofFn (Fn.enter f args)) hTypes st (Inventory.describes_enter f args)
 
+macro "step_enter" : tactic => `(tactic| (
+  apply Fn.triple_of_inventory
+  intro args st pre
+  repeat obtain ⟨_, pre⟩ : _ ∧ _ := pre
+  subst args))
+
 
 def Inventory.leave
   (f : Fn)
