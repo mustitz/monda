@@ -31,7 +31,7 @@ theorem double_u32_spec
 := by
   step_enter
   step_next
-  step_leave
+  step_finalize
   omega
 
 theorem double_u32_ahalts

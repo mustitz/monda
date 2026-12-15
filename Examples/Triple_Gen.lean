@@ -35,7 +35,7 @@ theorem triple_u32_spec
   step_enter
   step_next
   step_next
-  step_leave
+  step_finalize
   omega
 
 theorem triple_u32_ahalts

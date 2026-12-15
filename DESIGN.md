@@ -62,7 +62,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `step_next` steps over the next instruction.
   New values are named after `legend` cells: `doubled`, `doubled'`, `hDoubled`.
   Only unsigned `add` is supported so far.
-- `step_leave` leaves a function.
+- `step_finalize` leaves a function.
   Each `Holds` in the postcondition becomes an equality of numbers.
 - The triple of a function is partial: every finished run satisfies the postcondition.
   Termination is a separate statement, `AHalts`.

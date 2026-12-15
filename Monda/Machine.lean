@@ -1274,7 +1274,7 @@ theorem Body.triple_nil_inventory
       exact (hDescribes ⟨f.frame.args.length + i.val, by have := i.isLt; simp [Frame.vars]; omega⟩ reg hcase).symm
   rwa [hEq] at hQ
 
-macro "step_leave" : tactic => `(tactic| (
+macro "step_finalize" : tactic => `(tactic| (
   apply Body.triple_nil_inventory
   intro rets st
   and_intros
@@ -1613,7 +1613,7 @@ def readOutputNames (goal : Expr) : MetaM (Array (Option String)) := do
   let some leave := post.find? (·.isAppOf ``Fn.leave)
     | throwError "step_next: no function in the goal"
   let_expr List.cons _ stmt _ := (← whnf body)
-    | throwError "step_next: no instructions left, use step_leave"
+    | throwError "step_next: no instructions left, use step_finalize"
   let names ← reduce (← mkAppM ``Fn.outputNames #[leave.getArg! 0, stmt])
   let some (_, entries) := names.listLit?
     | throwError "step_next: cannot read output names"

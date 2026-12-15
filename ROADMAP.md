@@ -13,7 +13,7 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - `#fn` builds a `Fn` from frame, `legend` and body, with cell names in `#inst`; examples use it
 - Semantics: `plan` in the `VM` monad, `Fn.plan` for functions; only `add` is implemented.
 - `Inventory` rules for function entry, unsigned `add` and function exit
-- Tactics `step_enter`, `step_next`, `step_leave`
+- Tactics `step_enter`, `step_next`, `step_finalize`
 - Example: `Examples/Double_Gen.lean`, function `double_u32`, one `add`
 - Example: `Examples/Triple_Gen.lean`, function `triple_u32`, two `add` in sequence
 - Each example has `_pre`, `_post`, `_spec`, `_ahalts`, `_total` and `_correct`.
