@@ -22,6 +22,11 @@ def triple_u32_pre
   ∧ a.Holds .u32 a'
   ∧ 3 * a' < 2 ^ 32
 
+def triple_u32_post
+  (a' : Nat)
+: triple_u32.Post
+  | rets, _ => rets[0].Holds .u32 (3 * a')
+
 theorem triple_u32_spec_wp
   (e : Endian) (a : Register) (a' : Nat)
 :
@@ -97,6 +102,26 @@ theorem triple_u32_spec_sp
     simp
     rw [hseq2] at hs2
     exact hs2
+
+theorem triple_u32_spec_inventory
+  (e : Endian) (a : Register) (a' : Nat)
+:
+  Fn.Triple e triple_u32 (triple_u32_pre a a') (triple_u32_post a')
+:= by
+  apply Fn.triple_of_inventory
+  rintro args st ⟨rfl, ha, hlt⟩
+  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl ha ha ?_
+  intro doubled ovf₁ doubled' ovf₁' hDoubled hOvf₁ hRel₁
+  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl hDoubled ha ?_
+  intro tripled ovf₂ tripled' ovf₂' hTripled hOvf₂ hRel₂
+  refine Body.triple_nil_inventory e triple_u32 (triple_u32_post a') ?_
+  intro rets st hLeave
+  have hRet : rets[0] = tripled := hLeave ⟨0, by decide⟩ tripled rfl
+  simp [Width.size] at hRel₁ hRel₂
+  have hEq : tripled' = 3 * a' := by omega
+  simp only [triple_u32_post]
+  rw [hRet, ← hEq]
+  exact hTripled
 
 theorem triple_u32_ahalts
   (e : Endian) (a : Register) (a' : Nat)
