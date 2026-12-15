@@ -15,6 +15,9 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Example: `Examples/Double_Gen.lean` — `double_u32` with `double_u32_pre` as `Fn.Pre`; `double_u32_spec_wp`, `double_u32_spec_sp`, `double_u32_ahalts` proved; `double_u32_total_via_wp` and `double_u32_correct_via_wp` derived from the triple
 - Example: `Examples/Triple_Gen.lean` — same shape as `Double_Gen.lean`, for `triple_u32` (two sequenced `add` instructions)
 - Partial triples (wp and sp) and separate `AHalts` for frames and functions, all over `plan`; total from both.
+- `Inventory` rules for function entry, unsigned `add` and function exit
+- Tactics `step_enter`, `step_next`, `step_leave`
+- `double_u32_spec_inventory` and `triple_u32_spec_inventory` are proved with these tactics and `omega`
 
 ## Next steps
 

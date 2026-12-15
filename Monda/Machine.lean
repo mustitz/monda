@@ -1046,6 +1046,9 @@ def Fn := { f : Fn.Raw // f.WF }
 abbrev Fn.frame (f : Fn) : Frame := f.val.frame
 abbrev Fn.body (f : Fn) : Body f.frame := f.val.body
 
+def Fn.outputNames (f : Fn) (stmt : Stmt f.frame) : List (Option String) :=
+  stmt.outs.map fun slot => f.val.legend[slot]
+
 
 def Fn.enter (f : Fn) (args : Vector Register f.frame.args.length)
   (slot : Slot f.frame) : Register :=
@@ -1584,9 +1587,40 @@ theorem Body.triple_add_unsigned_inventory
     obtain ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, hDescribesUpdated⟩ := hR'
     exact hRest sum ovf sum' ovf' hSum hOvf hRel regs' hTypes' st' hDescribesUpdated
 
-macro "step_next" : tactic => `(tactic| (
-  refine Body.triple_add_unsigned_inventory _ rfl rfl rfl rfl (by assumption) (by assumption) ?_
-  intro sum ovf sum' ovf' hSum hOvf hRel
-  simp [Width.size] at hRel))
+open Lean Elab Tactic in
+def factIdents (cellName : Option String) (fallback : String)
+: TacticM (Ident × Ident × Ident) := do
+  let base := cellName.getD fallback
+  let toIdent (text : String) : TacticM Ident := do
+    let name := Name.mkSimple text
+    if cellName.isSome
+      then return mkIdent name
+      else return mkIdent (← MonadQuotation.addMacroScope name)
+  return (← toIdent base, ← toIdent (base ++ "'"), ← toIdent ("h" ++ base.capitalize))
+
+open Lean Meta in
+def readOutputNames (goal : Expr) : MetaM (Array (Option String)) := do
+  let_expr Body.Triple _ _ _ body post := (← whnfCore goal)
+    | throwError "step_next: the goal is not a body triple"
+  let some leave := post.find? (·.isAppOf ``Fn.leave)
+    | throwError "step_next: no function in the goal"
+  let_expr List.cons _ stmt _ := (← whnf body)
+    | throwError "step_next: no instructions left, use step_leave"
+  let names ← reduce (← mkAppM ``Fn.outputNames #[leave.getArg! 0, stmt])
+  let some (_, entries) := names.listLit?
+    | throwError "step_next: cannot read output names"
+  return entries.toArray.map fun
+    | .app (.app (.const ``Option.some _) _) (.lit (.strVal text)) => some text
+    | _ => none
+
+open Lean Elab Tactic in
+elab "step_next" : tactic => withMainContext do
+  let cellNames ← readOutputNames (← getMainTarget)
+  let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
+  let (ovf, ovf', hOvf) ← factIdents cellNames[1]! "ovf"
+  evalTactic (← `(tactic| (
+    refine Body.triple_add_unsigned_inventory _ rfl rfl rfl rfl (by assumption) (by assumption) ?_
+    intro $sum $ovf $sum' $ovf' $hSum $hOvf hRel
+    simp [Width.size] at hRel)))
 
 end Monda

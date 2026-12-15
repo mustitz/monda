@@ -49,6 +49,22 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `Endian` is a parameter of a run and does not change during it
 - `add` on poison gives poison
 
+## Proofs
+
+- A function is proved step by step: entry, one step per instruction, exit.
+- `Inventory` is what we know about the registers at a given step of a proof.
+  It holds one optional register per cell, `none` means nothing is known.
+- `Inventory.Describes` links an `Inventory` to the registers of the machine.
+- What a register holds is a separate fact, `Register.Holds`.
+  `Inventory` does not depend on the kind of these facts.
+- `step_enter` enters a function and splits its precondition into facts.
+  The precondition must contain `args = #v[...]`.
+- `step_next` steps over the next instruction.
+  New values are named after `legend` cells: `doubled`, `doubled'`, `hDoubled`.
+  Only unsigned `add` is supported so far.
+- `step_leave` leaves a function.
+  Each `Holds` in the postcondition becomes an equality of numbers.
+
 ## Migration from the old code
 
 ### Obsolete
