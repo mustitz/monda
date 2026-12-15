@@ -4,14 +4,14 @@ namespace Monda
 
 def triple_u32 : Fn := #fn
   frame := {
-    args := [⟨.b4, .unsigned⟩]
-    rets := [⟨.b4, .unsigned⟩]
-    auxs := [⟨.b4, .unsigned⟩, ⟨.b4, .unsigned⟩, ⟨.b4, .unsigned⟩]
+    args := [Ty.u32]
+    rets := [Ty.u32]
+    auxs := [Ty.u32, Ty.u32, Ty.u32]
   }
   legend := #v["value", "tripled", "doubled", none, none]
   body := [
-    #inst %doubled, %3 := add ⟨.b4, .unsigned⟩ %value %value,
-    #inst %tripled, %4 := add ⟨.b4, .unsigned⟩ %doubled %value
+    #inst %doubled, %3 := add Ty.u32 %value %value,
+    #inst %tripled, %4 := add Ty.u32 %doubled %value
   ]
 
 def triple_u32_pre

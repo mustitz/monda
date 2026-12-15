@@ -4,12 +4,12 @@ namespace Monda
 
 def double_u32 : Fn := #fn
   frame := {
-    args := [⟨.b4, .unsigned⟩]
-    rets := [⟨.b4, .unsigned⟩]
-    auxs := [⟨.b4, .unsigned⟩]
+    args := [Ty.u32]
+    rets := [Ty.u32]
+    auxs := [Ty.u32]
   }
   legend := #v["value", "doubled", none]
-  body := [#inst %doubled, %2 := add ⟨.b4, .unsigned⟩ %value %value]
+  body := [#inst %doubled, %2 := add Ty.u32 %value %value]
 
 def double_u32_pre
   (a : Register)
