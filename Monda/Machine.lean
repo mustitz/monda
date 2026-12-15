@@ -1584,4 +1584,9 @@ theorem Body.triple_add_unsigned_inventory
     obtain ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, hDescribesUpdated⟩ := hR'
     exact hRest sum ovf sum' ovf' hSum hOvf hRel regs' hTypes' st' hDescribesUpdated
 
+macro "step_next" : tactic => `(tactic| (
+  refine Body.triple_add_unsigned_inventory _ rfl rfl rfl rfl (by assumption) (by assumption) ?_
+  intro sum ovf sum' ovf' hSum hOvf hRel
+  simp [Width.size] at hRel))
+
 end Monda

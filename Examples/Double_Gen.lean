@@ -75,10 +75,8 @@ theorem double_u32_spec_inventory
   Fn.Triple e double_u32 (double_u32_pre a a') (double_u32_post a')
 := by
   step_enter
-  refine Body.triple_add_unsigned_inventory e rfl rfl rfl rfl (by assumption) (by assumption) ?_
-  intro sum ovf sum' ovf' hSum hOvf hRel
+  step_next
   step_leave
-  simp [Width.size] at hRel
   omega
 
 theorem double_u32_ahalts
