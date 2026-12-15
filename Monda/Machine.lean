@@ -1149,6 +1149,50 @@ theorem Fn.triple_of_body
     simp at hrun
 
 
+def Inventory.enter
+  (f : Fn)
+  (args : Vector Register f.frame.args.length)
+: Inventory f.frame :=
+  Vector.ofFn fun slot =>
+    if h : slot.val < f.frame.args.length
+      then some args[slot.val]
+      else none
+
+theorem Inventory.describes_enter
+  (f : Fn)
+  (args : Vector Register f.frame.args.length)
+:
+  (Inventory.enter f args).Describes (Vector.ofFn (Fn.enter f args))
+:= by
+  intro slot reg hslot
+  unfold Inventory.enter at hslot
+  simp only [Fin.getElem_fin, Vector.getElem_ofFn] at hslot
+  unfold Fn.enter
+  simp only [Fin.getElem_fin, Vector.getElem_ofFn]
+  by_cases hIsArg : slot.val < f.frame.args.length
+  · rw [dif_pos hIsArg] at hslot ⊢
+    exact Option.some.inj hslot
+  · rw [dif_neg hIsArg] at hslot
+    simp at hslot
+
+theorem Fn.triple_of_inventory
+  (e : Endian) (f : Fn)
+  (P : f.Pre)
+  (Q : Vector Register f.frame.rets.length → State → Prop)
+  (hBody : ∀ args st, P args st →
+    Body.Triple e
+      (fun regs _ => (Inventory.enter f args).Describes regs)
+      f.body
+      (fun regs st' => Q (Vector.ofFn $ Fn.leave f regs) st'))
+:
+  Fn.Triple e f P Q
+:= by
+  apply Fn.triple_of_body
+  intro regs hTypes st hP
+  obtain ⟨args, rfl, hPargs⟩ := hP
+  exact hBody args st hPargs (Vector.ofFn (Fn.enter f args)) hTypes st (Inventory.describes_enter f args)
+
+
 theorem Fn.total_of_triple_ahalts
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
