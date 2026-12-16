@@ -837,7 +837,7 @@ theorem VM.run_set (s : State × Oracle) (st : State) (oracle : Oracle) :
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load | store | alloc | add
+  | load | store | alloc | copy | add
 
 
 def Instruction.signature : Instruction → Signature
@@ -858,6 +858,12 @@ def Instruction.signature : Instruction → Signature
       guard  := fun _ => True
       inps   := fun _ => [⟨.sz, .unsigned⟩]
       outs   := fun _ => [.ptr]
+    }
+  | .copy => {
+      Params := Ty
+      guard  := fun _ => True
+      inps   := fun t => [t]
+      outs   := fun t => [t]
     }
   | .add => Signature.add
 
@@ -885,7 +891,8 @@ def Instruction.plan (_e : Endian)
 : VM { outs : Vector Register (instr.signature.outs params).length //
        SameTypes (instr.signature.outs params) outs } :=
   match instr, params, hGuard, inps, hInpTypes with
-  | .add, t, hGuard, inps, hInpTypes => Instruction.plan.add t inps hInpTypes hGuard
+  | .copy, _, _,      inps, hInpTypes => pure ⟨inps, hInpTypes⟩
+  | .add,  t, hGuard, inps, hInpTypes => Instruction.plan.add t inps hInpTypes hGuard
   | _,    _, _,      _,    _         => throw .ub
 
 
@@ -1842,6 +1849,68 @@ theorem Body.triple_add_unsigned_inventory
     obtain ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, hDescribesUpdated⟩ := hR'
     exact hRest sum ovf sum' ovf' hSum hOvf hRel regs' hTypes' st' oracle' hDescribesUpdated
 
+theorem plan_copy
+  (e : Endian) {frame : Frame}
+  (t : Ty) (source target : Slot frame)
+  (hwf : (⟨.copy, t, [source], [target]⟩ : Stmt.Raw frame).WF)
+  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
+  (st : State) (oracle : Oracle)
+:
+  (plan e [⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
+    = (.ok (Frame.scatter regs [target] #v[regs[source]]), st, oracle)
+:= rfl
+
+theorem Inventory.describes_copy
+  {frame : Frame}
+  (inventory : Inventory frame)
+  (regs : Vector Register frame.vars.length)
+  (source target : Slot frame)
+  (hDescribes : inventory.Describes regs)
+:
+  Inventory.Describes
+    (Frame.scatter inventory [target] #v[inventory[source]])
+    (Frame.scatter regs [target] #v[regs[source]])
+:= by
+  intro slot reg hval
+  simp only [Frame.scatter] at hval ⊢
+  by_cases heq : slot = target
+  · rw [heq] at hval ⊢
+    simp at hval ⊢
+    exact hDescribes source reg hval
+  · have hne : (target : Nat) ≠ (slot : Nat) := Fin.val_ne_of_ne (Ne.symm heq)
+    simp only [Fin.getElem_fin] at hval ⊢
+    rw [Vector.getElem_set_ne target.isLt slot.isLt hne] at hval
+    rw [Vector.getElem_set_ne target.isLt slot.isLt hne]
+    exact hDescribes slot reg hval
+
+theorem Body.triple_copy_inventory
+  (e : Endian)
+  {frame : Frame}
+  {Q : Frame.Assert frame}
+  {rest : Body frame}
+  {inventory : Inventory frame}
+  {stmt : Stmt frame}
+  {t : Ty}
+  {source target : Slot frame}
+  (hCopy : stmt.val = ⟨.copy, t, [source], [target]⟩)
+  (hRest :
+    let updated := Frame.scatter inventory [target] #v[inventory[source]]
+    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+:= by
+  obtain ⟨raw, hwf⟩ := stmt
+  subst hCopy
+  refine Body.triple_cons e _
+    (fun regs' _ => Inventory.Describes (Frame.scatter inventory [target] #v[inventory[source]]) regs')
+    Q _ rest ?hPR hRest
+  intro regs hTypes st oracle hDescribes regs' st' oracle' hrun
+  rw [plan_copy e t source target hwf regs hTypes st oracle] at hrun
+  injection hrun with hok _
+  injection hok with hregs
+  subst hregs
+  exact Inventory.describes_copy inventory regs source target hDescribes
+
 open Lean Elab Tactic in
 def factIdents (cellName : Option String) (fallback : String)
 : TacticM (Ident × Ident × Ident) := do
@@ -1854,29 +1923,38 @@ def factIdents (cellName : Option String) (fallback : String)
   return (← toIdent base, ← toIdent (base ++ "'"), ← toIdent ("h" ++ base.capitalize))
 
 open Lean Meta in
-def readOutputNames (goal : Expr) : MetaM (Array (Option String)) := do
-  let_expr Body.Triple _ _ _ body post := (← whnfCore goal)
+def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
+  let_expr Body.Triple _ frame _ body post := (← whnfCore goal)
     | throwError "step_next: the goal is not a body triple"
   let some leave := post.find? (·.isAppOf ``Fn.leave)
     | throwError "step_next: no function in the goal"
   let_expr List.cons _ stmt _ := (← whnf body)
     | throwError "step_next: no instructions left, use step_finalize"
+  let some instr := (← whnf (mkApp2 (mkConst ``Stmt.instr) frame stmt)).constName?
+    | throwError "step_next: cannot read the instruction"
   let names ← reduce (← mkAppM ``Fn.outputNames #[leave.getArg! 0, stmt])
   let some (_, entries) := names.listLit?
     | throwError "step_next: cannot read output names"
-  return entries.toArray.map fun
+  return (instr, entries.toArray.map fun
     | .app (.app (.const ``Option.some _) _) (.lit (.strVal text)) => some text
-    | _ => none
+    | _ => none)
 
 open Lean Elab Tactic in
 elab "step_next" : tactic => withMainContext do
-  let cellNames ← readOutputNames (← getMainTarget)
-  let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
-  let (ovf, ovf', hOvf) ← factIdents cellNames[1]! "ovf"
-  evalTactic (← `(tactic| (
-    refine Body.triple_add_unsigned_inventory _ rfl rfl rfl rfl (by assumption) (by assumption) ?_
-    intro $sum $ovf $sum' $ovf' $hSum $hOvf hRel
-    simp [Width.size] at hRel
-    compute_inventory)))
+  let (instr, cellNames) ← readNextStmt (← getMainTarget)
+  match instr with
+  | ``Instruction.add =>
+    let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
+    let (ovf, ovf', hOvf) ← factIdents cellNames[1]! "ovf"
+    evalTactic (← `(tactic| (
+      refine Body.triple_add_unsigned_inventory _ rfl rfl rfl rfl (by assumption) (by assumption) ?_
+      intro $sum $ovf $sum' $ovf' $hSum $hOvf hRel
+      simp [Width.size] at hRel
+      compute_inventory)))
+  | ``Instruction.copy =>
+    evalTactic (← `(tactic| (
+      refine Body.triple_copy_inventory _ rfl ?_
+      compute_inventory)))
+  | _ => throwError "step_next: no rule for {instr}"
 
 end Monda
