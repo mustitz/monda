@@ -55,9 +55,11 @@ They have their own AST, semantics and primitives on top of MuVM.
   It is separate from `State`, so a precondition cannot refer to it.
   Function entry takes the contents of poison from it.
   Random bytes and `alloc` are not used yet.
-- Only `add` has semantics in `plan` so far.
+- Only `copy` and `add` have semantics in `plan` so far.
 `load`, `store` and `alloc` stop with `ub` for now.
 - `Endian` is a parameter of a run and does not change during it
+- `copy` moves a register of any type as is.
+  Poison marks and pointer fragments go with it.
 - `add` computes on poisoned bytes as on any other.
   The sum is poisoned from the first poisoned byte up.
   The overflow flag is poisoned if any input byte is.
@@ -74,7 +76,9 @@ They have their own AST, semantics and primitives on top of MuVM.
   The precondition must contain `args = #v[...]`.
 - `step_next` steps over the next instruction.
   New values are named after `legend` cells: `doubled`, `doubled'`, `hDoubled`.
-  Only unsigned `add` is supported so far.
+  `copy` makes no new values.
+  Its output cell gets what is known about the input.
+  Only `copy` and unsigned `add` are supported so far.
 - `step_finalize` leaves a function.
   Each `Holds` in the postcondition becomes an equality of numbers.
 - The triple of a function is partial: every finished run satisfies the postcondition.
