@@ -191,6 +191,12 @@ def CWord.toInt {n : Nat} (w : CWord n) : Int :=
 
 def CByte.toInt (byte : CByte) : Int := CWord.toInt #v[byte]
 
+theorem CByte.toInt_zero : (0 : CByte).toInt = 0 := by decide
+
+theorem CByte.toInt_one : (1 : CByte).toInt = 1 := by decide
+
+theorem CByte.toInt_negOne : (-1 : CByte).toInt = -1 := by decide
+
 def CWord.ofInt
   (n : Nat) (v : Int)
   (_hMin : CWord.minInt n ≤ v)
@@ -405,9 +411,7 @@ theorem CWord.toNat_uadd
   have hBound₂ := w₂.toNat_lt
   simp only [CWord.uadd]
   split <;>
-    simp only [CWord.toNat_ofNat,
-      show (0 : CByte).toInt = 0 from by decide,
-      show (1 : CByte).toInt = 1 from by decide] <;>
+    simp only [CWord.toNat_ofNat, CByte.toInt_zero, CByte.toInt_one] <;>
     omega
 
 theorem CWord.toInt_iadd
@@ -421,9 +425,7 @@ theorem CWord.toInt_iadd
   split <;> try split
   all_goals
     simp only [CWord.toInt_ofInt,
-      show (-1 : CByte).toInt = -1 from by decide,
-      show (0 : CByte).toInt = 0 from by decide,
-      show (1 : CByte).toInt = 1 from by decide] <;>
+      CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
     omega
 
 theorem CWord.toNat_usub
@@ -437,9 +439,7 @@ theorem CWord.toNat_usub
   have hBound₂ := w₂.toNat_lt
   simp only [CWord.usub]
   split <;>
-    simp only [CWord.toNat_ofNat,
-      show (0 : CByte).toInt = 0 from by decide,
-      show (-1 : CByte).toInt = -1 from by decide] <;>
+    simp only [CWord.toNat_ofNat, CByte.toInt_zero, CByte.toInt_negOne] <;>
     omega
 
 theorem CWord.toInt_isub
@@ -453,9 +453,7 @@ theorem CWord.toInt_isub
   split <;> try split
   all_goals
     simp only [CWord.toInt_ofInt,
-      show (-1 : CByte).toInt = -1 from by decide,
-      show (0 : CByte).toInt = 0 from by decide,
-      show (1 : CByte).toInt = 1 from by decide] <;>
+      CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
     omega
 
 theorem CWord.toInt_ucmp
