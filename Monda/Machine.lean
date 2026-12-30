@@ -201,17 +201,17 @@ def poisonRegisters (tape : Tape UInt8)
 
 /-- `r` is of type `t`, carries no poison and denotes the number `n`. -/
 
-structure Register.Holds (r : Register) (t : Ty) (n : Nat) : Prop where
+structure Register.HoldsNat (r : Register) (t : Ty) (n : Nat) : Prop where
   same_ty    : r.ty = t
   clean      : r.word.poisoned.isClean = true
   same_value : r.word.values.toNat = n
 
-theorem Register.Holds.of_eq
+theorem Register.HoldsNat.of_eq
   {r : Register} {t : Ty} {n m : Nat}
-  (hHolds : r.Holds t n)
+  (hHolds : r.HoldsNat t n)
   (hEq : n = m)
 :
-  r.Holds t m
+  r.HoldsNat t m
 := hEq ▸ hHolds
 
 
@@ -1260,7 +1260,7 @@ macro "step_finalize" : tactic => `(tactic| (
   apply Body.triple_nil_inventory
   intro rets st
   and_intros
-  all_goals try refine Register.Holds.of_eq (by assumption) ?_
+  all_goals try refine Register.HoldsNat.of_eq (by assumption) ?_
   all_goals (try clear st; try clear rets)))
 
 
@@ -1338,10 +1338,10 @@ elab_rules : term
 theorem Register.add_unsigned
   {t : Ty} {r₁ r₂ : Register} {a b : Nat}
   (hu : t.f = .unsigned)
-  (hv₁ : r₁.Holds t a) (hv₂ : r₂.Holds t b)
+  (hv₁ : r₁.HoldsNat t a) (hv₂ : r₂.HoldsNat t b)
 :
   let result := Register.add t r₁ r₂ hv₁.same_ty hv₂.same_ty (hu ▸ (by decide))
-  ∃ s o, result.1.Holds t s ∧ result.2.Holds t o ∧ a + b = s + 256 ^ t.w.size * o
+  ∃ s o, result.1.HoldsNat t s ∧ result.2.HoldsNat t o ∧ a + b = s + 256 ^ t.w.size * o
 := by
   obtain ⟨w, f⟩ := t
   obtain ⟨ty₁, word₁⟩ := r₁
@@ -1391,8 +1391,8 @@ theorem Body.triple_add_unsigned_wp
   (hwf : (⟨.add, t, [i₁, i₂], [i₃, i₄]⟩ : Stmt.Raw frame).WF)
 :
   Body.Triple e
-    (fun regs st => ∃ x y, regs[i₁].Holds t x ∧ regs[i₂].Holds t y ∧
-      ∀ sum ovf s o, sum.Holds t s → ovf.Holds t o → x + y = s + 256 ^ t.w.size * o →
+    (fun regs st => ∃ x y, regs[i₁].HoldsNat t x ∧ regs[i₂].HoldsNat t y ∧
+      ∀ sum ovf s o, sum.HoldsNat t s → ovf.HoldsNat t o → x + y = s + 256 ^ t.w.size * o →
         Q (Frame.scatter regs [i₃, i₄] #v[sum, ovf]) st)
     [⟨⟨.add, t, [i₁, i₂], [i₃, i₄]⟩, hwf⟩]
     Q
@@ -1424,9 +1424,9 @@ theorem Body.triple_add_unsigned_inventory
   (hu : t.f = .unsigned)
   (ha : inventory[i₁] = some a)
   (hb : inventory[i₂] = some b)
-  (ha' : a.Holds t a')
-  (hb' : b.Holds t b')
-  (hRest : ∀ sum ovf sum' ovf', sum.Holds t sum' → ovf.Holds t ovf' →
+  (ha' : a.HoldsNat t a')
+  (hb' : b.HoldsNat t b')
+  (hRest : ∀ sum ovf sum' ovf', sum.HoldsNat t sum' → ovf.HoldsNat t ovf' →
     a' + b' = sum' + 256 ^ t.w.size * ovf' →
     let updated := Frame.scatter inventory [i₃, i₄] #v[some sum, some ovf]
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
@@ -1436,7 +1436,7 @@ theorem Body.triple_add_unsigned_inventory
   obtain ⟨raw, hwf⟩ := stmt
   subst hAdd
   let R : Frame.Assert frame := fun regs' _ =>
-    ∃ sum ovf sum' ovf', sum.Holds t sum' ∧ ovf.Holds t ovf' ∧
+    ∃ sum ovf sum' ovf', sum.HoldsNat t sum' ∧ ovf.HoldsNat t ovf' ∧
       a' + b' = sum' + 256 ^ t.w.size * ovf' ∧
       Inventory.Describes (Frame.scatter inventory [i₃, i₄] #v[some sum, some ovf]) regs'
   refine Body.triple_cons e _ R Q _ rest ?hPR ?hRQ

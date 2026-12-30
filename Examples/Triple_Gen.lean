@@ -19,13 +19,13 @@ def triple_u32_pre
   (a' : Nat)
 : triple_u32.Pre
   | args, _ => args = #v[a]
-  ∧ a.Holds .u32 a'
+  ∧ a.HoldsNat .u32 a'
   ∧ 3 * a' < 2 ^ 32
 
 def triple_u32_post
   (a' : Nat)
 : triple_u32.Post
-  | rets, _ => rets[0].Holds .u32 (3 * a')
+  | rets, _ => rets[0].HoldsNat .u32 (3 * a')
 
 theorem triple_u32_spec
   (e : Endian) (a : Register) (a' : Nat)
@@ -58,7 +58,7 @@ theorem triple_u32_total
   triple_u32_pre a a' #v[a] st →
   ∃ rets st' oracle',
     (triple_u32.plan e #v[a] hArgTypes).run st oracle = (.ok rets, st', oracle') ∧
-    rets[0].Holds .u32 (3 * a')
+    rets[0].HoldsNat .u32 (3 * a')
 := Fn.total_of_triple_ahalts e triple_u32 _ _ (triple_u32_spec e a a') (triple_u32_ahalts e a a')
     #v[a] hArgTypes st oracle
 
@@ -68,7 +68,7 @@ theorem triple_u32_correct
 :
   triple_u32_pre a a' #v[a] st →
   (triple_u32.plan e #v[a] hArgTypes).run st oracle = (.ok #v[b], st', oracle') →
-  b.Holds .u32 (3 * a')
+  b.HoldsNat .u32 (3 * a')
 := fun hpre hrun =>
   triple_u32_spec e a a' #v[a] hArgTypes st oracle hpre #v[b] st' oracle' hrun
 

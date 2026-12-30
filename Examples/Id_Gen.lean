@@ -16,12 +16,12 @@ def id_u32_pre
   (a' : Nat)
 : id_u32.Pre
   | args, _ => args = #v[a]
-  ∧ a.Holds .u32 a'
+  ∧ a.HoldsNat .u32 a'
 
 def id_u32_post
   (a' : Nat)
 : id_u32.Post
-  | rets, _ => rets[0].Holds .u32 a'
+  | rets, _ => rets[0].HoldsNat .u32 a'
 
 theorem id_u32_spec
   (e : Endian) (a : Register) (a' : Nat)
