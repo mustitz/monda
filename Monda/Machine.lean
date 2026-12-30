@@ -1473,6 +1473,34 @@ theorem Register.iadd_holds
     CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _, hOverflow.1, hOverflow.2⟩
 
 
+theorem Register.usub_holds
+  {w : Width} {r₁ r₂ : Register} {a b : Nat}
+  (hHolds₁ : r₁.HoldsNat (.unsigned w) a)
+  (hHolds₂ : r₂.HoldsNat (.unsigned w) b)
+:
+  let result := Register.usub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
+  ∃ difference overflow,
+    result.1.HoldsNat (.unsigned w) difference
+    ∧ result.2.HoldsInt .i8 overflow
+    ∧ (a : Int) - b = difference + (256 ^ w.size : Nat) * overflow
+    ∧ difference < 256 ^ w.size
+    ∧ -1 ≤ overflow
+    ∧ overflow ≤ 1
+:= by
+  obtain ⟨ty₁, word₁⟩ := r₁
+  obtain ⟨ty₂, word₂⟩ := r₂
+  obtain ⟨hTy₁, hClean₁, hValue₁⟩ := hHolds₁
+  obtain ⟨hTy₂, hClean₂, hValue₂⟩ := hHolds₂
+  cases hTy₁
+  cases hTy₂
+  subst hValue₁
+  subst hValue₂
+  have hClean := TWord.ripple_clean CWord.usub hClean₁ hClean₂
+  have hOverflow := CWord.usub_overflow_range word₁.values word₂.values
+  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_usub _ _, CWord.toNat_lt _,
+    hOverflow.1, hOverflow.2⟩
+
+
 theorem plan_uadd
   (e : Endian) {frame : Frame}
   (w : Width) (first second sum overflow : Slot frame)
@@ -1500,6 +1528,21 @@ theorem plan_iadd
     = (.ok (Frame.scatter regs [sum, overflow]
         #v[(Register.iadd w regs[first] regs[second] hTy₁ hTy₂).1,
            (Register.iadd w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
+:= rfl
+
+
+theorem plan_usub
+  (e : Endian) {frame : Frame}
+  (w : Width) (first second difference overflow : Slot frame)
+  (hwf : (⟨.usub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
+  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
+  (hTy₁ : regs[first].ty = .unsigned w) (hTy₂ : regs[second].ty = .unsigned w)
+  (st : State) (oracle : Oracle)
+:
+  (plan e [⟨⟨.usub, w, [first, second], [difference, overflow]⟩, hwf⟩] regs hTypes).run st oracle
+    = (.ok (Frame.scatter regs [difference, overflow]
+        #v[(Register.usub w regs[first] regs[second] hTy₁ hTy₂).1,
+           (Register.usub w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
 := rfl
 
 
@@ -1536,6 +1579,23 @@ theorem Body.ahalts_iadd
     rw [(hTypes second).same_ty]; simpa using hInputs.2
   exact ⟨_, st, oracle,
     plan_iadd e w first second sum overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
+
+theorem Body.ahalts_usub
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
+  (w : Width) (first second difference overflow : Slot frame)
+  (hwf : (⟨.usub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
+:
+  Body.AHalts e P [⟨⟨.usub, w, [first, second], [difference, overflow]⟩, hwf⟩]
+:= by
+  intro regs hTypes st oracle hP
+  have hInputs := hwf.same_inps
+  simp [Instruction.signature, Signature.usub] at hInputs
+  have hTypeFirst : regs[first].ty = .unsigned w := by
+    rw [(hTypes first).same_ty]; simpa using hInputs.1
+  have hTypeSecond : regs[second].ty = .unsigned w := by
+    rw [(hTypes second).same_ty]; simpa using hInputs.2
+  exact ⟨_, st, oracle,
+    plan_usub e w first second difference overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
 
 theorem Body.triple_pure_inventory
   (e : Endian)
