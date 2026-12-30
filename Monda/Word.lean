@@ -254,40 +254,22 @@ theorem CWord.ofInt_toInt
 :=
   CWord.toInt_inj.mp (CWord.toInt_ofInt n w.toInt _ _)
 
-def CWord.ofSign (n : Nat) [NeZero n] (number : Int) : CWord n :=
-  if number < 0 then CWord.wrap n (256 ^ n - 1)
-  else if 0 < number then CWord.wrap n 1
-  else CWord.wrap n 0
+def CWord.ofSign (number : Int) : CWord 1 :=
+  if number < 0 then #v[255]
+  else if 0 < number then #v[1]
+  else #v[0]
 
 theorem CWord.toInt_ofSign
-  (n : Nat) [NeZero n] (number : Int)
+  (number : Int)
 :
-  (CWord.ofSign n number).toInt = number.sign
+  (CWord.ofSign number).toInt = number.sign
 := by
-  have hNonzero : n ≠ 0 := NeZero.ne n
-  cases n with
-  | zero => exact absurd rfl hNonzero
-  | succ n =>
-    have hSize : 256 ≤ 256 ^ (n+1) := by
-      have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
-      rw [Nat.pow_succ]; omega
-    rcases number with (_ | magnitude) | magnitude
-    . simp [CWord.ofSign, CWord.toInt, CWord.toNat_wrap]
-    . have hMod : 1 % 256 ^ (n+1) = 1 := Nat.mod_eq_of_lt (by omega)
-      unfold CWord.ofSign
-      have hAbove : 0 < Int.ofNat (magnitude + 1) := by
-        show 0 < ((magnitude + 1 : Nat) : Int); omega
-      rw [if_neg (by omega), if_pos hAbove]
-      rw [CWord.toInt, CWord.toNat_wrap, hMod]
-      rw [if_pos (by omega)]; rfl
-    · have hBelow : Int.negSucc magnitude < 0 := by
-        show -((magnitude + 1 : Nat) : Int) < 0; omega
-      unfold CWord.ofSign
-      rw [if_pos hBelow]
-      have hMod : (256 ^ (n+1) - 1) % 256 ^ (n+1) = 256 ^ (n+1) - 1 :=
-        Nat.mod_eq_of_lt (by omega)
-      rw [CWord.toInt, CWord.toNat_wrap, hMod, if_neg (by omega)]
-      show _ = -1; omega
+  unfold CWord.ofSign
+  split
+  · next hNegative => rw [Int.sign_eq_neg_one_iff_neg.mpr hNegative]; decide
+  · split
+    · next hPositive => rw [Int.sign_eq_one_iff_pos.mpr hPositive]; decide
+    · rw [show number = 0 by omega]; decide
 
 structure TWord (n : Nat) where
   values   : CWord n
@@ -321,14 +303,14 @@ def TWord.isTrumped {n : Nat} (w₁ w₂ : TWord n) : Bool :=
       ∧ w₁.values[j] ≠ w₂.values[j])
 
 def TWord.trump {n : Nat}
-  (op : CWord n → CWord n → CWord n)
+  (op : CWord n → CWord n → CWord 1)
   (w₁ w₂ : TWord n)
-: TWord n :=
-  ⟨op w₁.values w₂.values, Vector.replicate n (!TWord.isTrumped w₁ w₂)⟩
+: TWord 1 :=
+  ⟨op w₁.values w₂.values, #v[!TWord.isTrumped w₁ w₂]⟩
 
 theorem TWord.trump_clean
   {n : Nat}
-  (op : CWord n → CWord n → CWord n)
+  (op : CWord n → CWord n → CWord 1)
   {w₁ w₂ : TWord n}
   (hClean₁ : w₁.poisoned.isClean)
   (hClean₂ : w₂.poisoned.isClean)
@@ -404,11 +386,11 @@ def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
     (CWord.ofInt n total (by omega) (by omega),
      CWord.ofInt n 0 (by omega) (by omega))
 
-def CWord.ucmp {n : Nat} [NeZero n] (w₁ w₂ : CWord n) : CWord n :=
-  CWord.ofSign n ((w₁.toNat : Int) - w₂.toNat)
+def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CWord 1 :=
+  CWord.ofSign ((w₁.toNat : Int) - w₂.toNat)
 
-def CWord.icmp {n : Nat} [NeZero n] (w₁ w₂ : CWord n) : CWord n :=
-  CWord.ofSign n (w₁.toInt - w₂.toInt)
+def CWord.icmp {n : Nat} (w₁ w₂ : CWord n) : CWord 1 :=
+  CWord.ofSign (w₁.toInt - w₂.toInt)
 
 def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
   TWord.ripple CWord.uadd w₁ w₂
@@ -422,10 +404,10 @@ def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
 def TWord.isub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
   TWord.ripple CWord.isub w₁ w₂
 
-def TWord.ucmp {n : Nat} [NeZero n] (w₁ w₂ : TWord n) : TWord n :=
+def TWord.ucmp {n : Nat} (w₁ w₂ : TWord n) : TWord 1 :=
   TWord.trump CWord.ucmp w₁ w₂
 
-def TWord.icmp {n : Nat} [NeZero n] (w₁ w₂ : TWord n) : TWord n :=
+def TWord.icmp {n : Nat} (w₁ w₂ : TWord n) : TWord 1 :=
   TWord.trump CWord.icmp w₁ w₂
 
 theorem CWord.toNat_uadd
@@ -475,17 +457,17 @@ theorem CWord.toInt_isub
   all_goals simp only [CWord.toInt_ofInt] <;> omega
 
 theorem CWord.toInt_ucmp
-  {n : Nat} [NeZero n] (w₁ w₂ : CWord n)
+  {n : Nat} (w₁ w₂ : CWord n)
 :
   (CWord.ucmp w₁ w₂).toInt = ((w₁.toNat : Int) - w₂.toNat).sign
 :=
-  CWord.toInt_ofSign n _
+  CWord.toInt_ofSign _
 
 theorem CWord.toInt_icmp
-  {n : Nat} [NeZero n] (w₁ w₂ : CWord n)
+  {n : Nat} (w₁ w₂ : CWord n)
 :
   (CWord.icmp w₁ w₂).toInt = (w₁.toInt - w₂.toInt).sign
 :=
-  CWord.toInt_ofSign n _
+  CWord.toInt_ofSign _
 
 end Monda
