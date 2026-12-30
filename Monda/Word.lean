@@ -414,6 +414,17 @@ theorem CWord.toNat_uadd
     simp only [CWord.toNat_ofNat, CByte.toInt_zero, CByte.toInt_one] <;>
     omega
 
+theorem CWord.uadd_overflow_range
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  -1 ≤ (CWord.uadd w₁ w₂).2.toInt
+  ∧ (CWord.uadd w₁ w₂).2.toInt ≤ 1
+:= by
+  simp only [CWord.uadd]
+  split <;>
+    simp only [CByte.toInt_zero, CByte.toInt_one] <;>
+    omega
+
 theorem CWord.toInt_iadd
   {n : Nat} (w₁ w₂ : CWord n)
 :
@@ -426,6 +437,18 @@ theorem CWord.toInt_iadd
   all_goals
     simp only [CWord.toInt_ofInt,
       CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
+    omega
+
+theorem CWord.iadd_overflow_range
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  -1 ≤ (CWord.iadd w₁ w₂).2.toInt
+  ∧ (CWord.iadd w₁ w₂).2.toInt ≤ 1
+:= by
+  simp only [CWord.iadd]
+  split <;> try split
+  all_goals
+    simp only [CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
     omega
 
 theorem CWord.toNat_usub
