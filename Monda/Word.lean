@@ -334,4 +334,29 @@ def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
 def TWord.iadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
   TWord.ripple CWord.iadd w₁ w₂
 
+def CWord.usub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  if hFits : w₂.toNat ≤ w₁.toNat then
+    (CWord.ofNat n (w₁.toNat - w₂.toNat) (by omega),
+     CWord.ofInt n 0 (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
+  else
+    (CWord.ofNat n (w₁.toNat + 256 ^ n - w₂.toNat) (by omega),
+     CWord.ofInt n (-1) (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
+
+theorem CWord.toNat_usub
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  (w₁.toNat : Int) - w₂.toNat =
+    (CWord.usub w₁ w₂).1.toNat
+    + (256 ^ n : Nat) * (CWord.usub w₁ w₂).2.toInt
+:= by
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  simp only [CWord.usub]
+  split <;> simp only [CWord.toNat_ofNat, CWord.toInt_ofInt] <;> omega
+
+def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  TWord.ripple CWord.usub w₁ w₂
+
 end Monda
