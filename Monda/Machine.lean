@@ -1397,6 +1397,8 @@ theorem Register.uadd_holds
     ∧ result.2.HoldsInt .i8 overflow
     ∧ (a : Int) + b = sum + (256 ^ w.size : Nat) * overflow
     ∧ sum < 256 ^ w.size
+    ∧ -1 ≤ overflow
+    ∧ overflow ≤ 1
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
   obtain ⟨ty₂, word₂⟩ := r₂
@@ -1407,7 +1409,9 @@ theorem Register.uadd_holds
   subst hValue₁
   subst hValue₂
   have hClean := TWord.ripple_clean CWord.uadd hClean₁ hClean₂
-  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _, CWord.toNat_lt _⟩
+  have hOverflow := CWord.uadd_overflow_range word₁.values word₂.values
+  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _, CWord.toNat_lt _,
+    hOverflow.1, hOverflow.2⟩
 
 
 theorem Register.iadd_holds
@@ -1422,6 +1426,8 @@ theorem Register.iadd_holds
     ∧ a + b = sum + (256 ^ w.size : Nat) * overflow
     ∧ CWord.minInt w.size ≤ sum
     ∧ sum ≤ CWord.maxInt w.size
+    ∧ -1 ≤ overflow
+    ∧ overflow ≤ 1
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
   obtain ⟨ty₂, word₂⟩ := r₂
@@ -1432,8 +1438,9 @@ theorem Register.iadd_holds
   subst hValue₁
   subst hValue₂
   have hClean := TWord.ripple_clean CWord.iadd hClean₁ hClean₂
+  have hOverflow := CWord.iadd_overflow_range word₁.values word₂.values
   exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_iadd _ _,
-    CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩
+    CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _, hOverflow.1, hOverflow.2⟩
 
 
 theorem plan_uadd
@@ -1550,6 +1557,8 @@ theorem Body.triple_uadd_inventory
     overflowRegister.HoldsInt .i8 overflow' →
     (a' : Int) + b' = sum' + (256 ^ w.size : Nat) * overflow' →
     sum' < 256 ^ w.size →
+    -1 ≤ overflow' →
+    overflow' ≤ 1 →
     let updated := Frame.scatter inventory [sum, overflow]
       #v[some sumRegister, some overflowRegister]
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
@@ -1558,11 +1567,12 @@ theorem Body.triple_uadd_inventory
 := by
   obtain ⟨raw, hwf⟩ := stmt
   subst hUadd
-  obtain ⟨sum', overflow', hSum, hOverflow, hRel, hBound⟩ := Register.uadd_holds ha' hb'
+  obtain ⟨sum', overflow', hSum, hOverflow, hRel, hBound, hOverflowMin, hOverflowMax⟩ :=
+    Register.uadd_holds ha' hb'
   refine Body.triple_pure_inventory e [sum, overflow]
     #v[(Register.uadd w a b ha'.same_ty hb'.same_ty).1,
        (Register.uadd w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hBound)
+    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hBound hOverflowMin hOverflowMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1592,6 +1602,8 @@ theorem Body.triple_iadd_inventory
     a' + b' = sum' + (256 ^ w.size : Nat) * overflow' →
     CWord.minInt w.size ≤ sum' →
     sum' ≤ CWord.maxInt w.size →
+    -1 ≤ overflow' →
+    overflow' ≤ 1 →
     let updated := Frame.scatter inventory [sum, overflow]
       #v[some sumRegister, some overflowRegister]
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
@@ -1600,11 +1612,12 @@ theorem Body.triple_iadd_inventory
 := by
   obtain ⟨raw, hwf⟩ := stmt
   subst hIadd
-  obtain ⟨sum', overflow', hSum, hOverflow, hRel, hMin, hMax⟩ := Register.iadd_holds ha' hb'
+  obtain ⟨sum', overflow', hSum, hOverflow, hRel, hMin, hMax, hOverflowMin, hOverflowMax⟩ :=
+    Register.iadd_holds ha' hb'
   refine Body.triple_pure_inventory e [sum, overflow]
     #v[(Register.iadd w a b ha'.same_ty hb'.same_ty).1,
        (Register.iadd w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hMin hMax)
+    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1711,7 +1724,7 @@ elab "step_next" : tactic => withMainContext do
     let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
     evalTactic (← `(tactic| (
       refine Body.triple_uadd_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
-      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel hBound
+      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel hBound hOverflowMin hOverflowMax
       simp [Width.size] at hRel hBound
       compute_inventory)))
   | ``Instruction.iadd =>
@@ -1719,7 +1732,7 @@ elab "step_next" : tactic => withMainContext do
     let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
     evalTactic (← `(tactic| (
       refine Body.triple_iadd_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
-      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel hMin hMax
+      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel hMin hMax hOverflowMin hOverflowMax
       simp [Width.size] at hRel
       simp [Width.size, CWord.minInt] at hMin
       simp [Width.size, CWord.maxInt] at hMax
