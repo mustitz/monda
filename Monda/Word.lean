@@ -2,7 +2,7 @@
 # Word
 
 Machine numbers of `n` bytes, operations on them and theorems. Knows
-nothing about poison or pointers.
+nothing about pointers.
 -/
 
 namespace Monda
@@ -10,6 +10,57 @@ namespace Monda
 abbrev CByte := UInt8
 
 abbrev CWord (n : Nat) := Vector CByte n
+
+abbrev Taint (n : Nat) := Vector Bool n
+
+def Taint.isClean {n : Nat} (t : Taint n) : Bool :=
+  decide (∀ i : Fin n, t[i] = false)
+
+def Taint.ripple {n : Nat} (t₁ t₂ : Taint n) : Taint n :=
+  Vector.ofFn fun i =>
+    decide (∃ j : Fin n, j ≤ i ∧ (t₁[j] ∨ t₂[j]))
+
+theorem Taint.ripple_clean
+  {n : Nat} (t₁ t₂ : Taint n) (i : Fin n)
+:
+  (Taint.ripple t₁ t₂)[i] = false ↔
+    ∀ j : Fin n, j ≤ i → t₁[j] = false ∧ t₂[j] = false
+:= by
+  simp [Taint.ripple]
+
+theorem Taint.ripple_isClean
+  {n : Nat} (t₁ t₂ : Taint n)
+:
+  (Taint.ripple t₁ t₂).isClean ↔ t₁.isClean ∧ t₂.isClean
+:= by
+  simp only [Taint.isClean, Taint.ripple_clean, decide_eq_true_eq]
+  constructor
+  · intro hRipple
+    exact ⟨fun i => (hRipple i i (Nat.le_refl _)).1,
+           fun i => (hRipple i i (Nat.le_refl _)).2⟩
+  · intro ⟨hClean₁, hClean₂⟩ i j _
+    exact ⟨hClean₁ j, hClean₂ j⟩
+
+theorem Taint.ripple_comm
+  {n : Nat} (t₁ t₂ : Taint n)
+:
+  Taint.ripple t₁ t₂ = Taint.ripple t₂ t₁
+:= by
+  simp [Taint.ripple, or_comm]
+
+theorem Taint.ripple_dirty
+  {n : Nat} (t₁ t₂ : Taint n) (i j : Fin n)
+  (hDirty : t₁[i] = true)
+  (hLe : i ≤ j)
+:
+  (Taint.ripple t₁ t₂)[j] = true
+:= by
+  simp [Taint.ripple]
+  exact ⟨i, hLe, .inl hDirty⟩
+
+structure TWord (n : Nat) where
+  values   : CWord n
+  poisoned : Taint n
 
 /-- Word to a number, least-significant byte first. -/
 
@@ -255,5 +306,15 @@ theorem CWord.toInt_iadd
   simp only [CWord.iadd]
   split <;> try split
   all_goals simp only [CWord.toInt_ofInt] <;> omega
+
+def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  let result := CWord.uadd w₁.values w₂.values
+  let taint := Taint.ripple w₁.poisoned w₂.poisoned
+  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
+
+def TWord.iadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  let result := CWord.iadd w₁.values w₂.values
+  let taint := Taint.ripple w₁.poisoned w₂.poisoned
+  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
 
 end Monda
