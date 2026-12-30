@@ -29,6 +29,28 @@ def CWord.ofNat : (n : Nat) → (v : Nat) → v < 256 ^ n → CWord n
     have hRest : v / 256 < 256 ^ n := by omega
     CWord.cons (UInt8.ofNat v) (CWord.ofNat n (v / 256) hRest)
 
+def CWord.minInt (n : Nat) : Int := -(256 ^ n / 2 : Nat)
+def CWord.maxInt (n : Nat) : Int := ((256 ^ n - 1) / 2 : Nat)
+
+/-- Word to a signed number, two's complement. -/
+
+def CWord.toInt {n : Nat} (w : CWord n) : Int :=
+  if 2 * w.toNat < 256 ^ n
+    then w.toNat
+    else (w.toNat : Int) - (256 ^ n : Nat)
+
+def CWord.ofInt
+  (n : Nat) (v : Int)
+  (_hMin : CWord.minInt n ≤ v)
+  (hMax : v ≤ CWord.maxInt n)
+:
+  CWord n
+:=
+  have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
+  if hSign : 0 ≤ v
+    then CWord.ofNat n v.toNat (by unfold CWord.maxInt at hMax; omega)
+    else CWord.ofNat n (v + (256 ^ n : Nat)).toNat (by omega)
+
 theorem CWord.toNat_lt
   {n : Nat} (w : CWord n)
 :
@@ -111,5 +133,58 @@ theorem CWord.toNat_inj
     exact hBack.symm.trans (CWord.ofNat_toNat w₂)
   · intro hWord
     rw [hWord]
+
+theorem CWord.toInt_ofInt
+  (n : Nat) (v : Int)
+  (hMin : CWord.minInt n ≤ v)
+  (hMax : v ≤ CWord.maxInt n)
+:
+  (CWord.ofInt n v hMin hMax).toInt = v
+:= by
+  unfold CWord.ofInt
+  have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
+  unfold CWord.minInt at hMin
+  unfold CWord.maxInt at hMax
+  split <;> (rw [CWord.toInt, CWord.toNat_ofNat]; split <;> omega)
+
+theorem CWord.minInt_le_toInt
+  {n : Nat} (w : CWord n)
+:
+  CWord.minInt n ≤ w.toInt
+:= by
+  have hBound := w.toNat_lt
+  unfold CWord.minInt CWord.toInt
+  split <;> omega
+
+theorem CWord.toInt_le_maxInt
+  {n : Nat} (w : CWord n)
+:
+  w.toInt ≤ CWord.maxInt n
+:= by
+  have hBound := w.toNat_lt
+  unfold CWord.maxInt CWord.toInt
+  split <;> omega
+
+theorem CWord.toInt_inj
+  {n : Nat} {w₁ w₂ : CWord n}
+:
+  w₁.toInt = w₂.toInt ↔ w₁ = w₂
+:= by
+  constructor
+  · intro hInt
+    apply CWord.toNat_inj.mp
+    have hBound₁ := w₁.toNat_lt
+    have hBound₂ := w₂.toNat_lt
+    unfold CWord.toInt at hInt
+    split at hInt <;> split at hInt <;> omega
+  · intro hWord
+    rw [hWord]
+
+theorem CWord.ofInt_toInt
+  {n : Nat} (w : CWord n)
+:
+  CWord.ofInt n w.toInt w.minInt_le_toInt w.toInt_le_maxInt = w
+:=
+  CWord.toInt_inj.mp (CWord.toInt_ofInt n w.toInt _ _)
 
 end Monda
