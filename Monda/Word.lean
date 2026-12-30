@@ -328,21 +328,24 @@ theorem TWord.trump_clean
   simp [Taint.isClean] at hClean₁ hClean₂
   simp [TWord.trump, TWord.isTrumped, Taint.isClean, hClean₁, hClean₂]
 
-def CWord.uadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
-  have hBound₁ := w₁.toNat_lt
-  have hBound₂ := w₂.toNat_lt
-  let total := w₁.toNat + w₂.toNat
-  if hFits : total < 256 ^ n
-    then (CWord.ofNat n total hFits, 0)
-    else (CWord.ofNat n (total - 256 ^ n) (by omega), 1)
+def CWord.uspill
+  (n : Nat) (total : Int)
+  (hMin : -(256 ^ n : Nat) ≤ total)
+  (hMax : total < 2 * (256 ^ n : Nat))
+: CWord n × CByte :=
+  if hBelow : total < 0 then
+    (CWord.ofNat n (total + (256 ^ n : Nat)).toNat (by omega), -1)
+  else if hAbove : (256 ^ n : Nat) ≤ total then
+    (CWord.ofNat n (total - (256 ^ n : Nat)).toNat (by omega), 1)
+  else
+    (CWord.ofNat n total.toNat (by omega), 0)
 
-def CWord.iadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
+def CWord.ispill
+  (n : Nat) (total : Int)
+  (hMin : CWord.minInt n - (256 ^ n : Nat) ≤ total)
+  (hMax : total ≤ CWord.maxInt n + (256 ^ n : Nat))
+: CWord n × CByte :=
   have hRange := CWord.signed_range n
-  have hMin₁ := w₁.minInt_le_toInt
-  have hMax₁ := w₁.toInt_le_maxInt
-  have hMin₂ := w₂.minInt_le_toInt
-  have hMax₂ := w₂.toInt_le_maxInt
-  let total := w₁.toInt + w₂.toInt
   if hBelow : total < CWord.minInt n then
     (CWord.ofInt n (total + (256 ^ n : Nat)) (by omega) (by omega), -1)
   else if hAbove : CWord.maxInt n < total then
@@ -350,13 +353,82 @@ def CWord.iadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
   else
     (CWord.ofInt n total (by omega) (by omega), 0)
 
+theorem CWord.toNat_uspill
+  (n : Nat) (total : Int)
+  (hMin : -(256 ^ n : Nat) ≤ total)
+  (hMax : total < 2 * (256 ^ n : Nat))
+:
+  total =
+    (CWord.uspill n total hMin hMax).1.toNat
+    + (256 ^ n : Nat) * (CWord.uspill n total hMin hMax).2.toInt
+:= by
+  simp only [CWord.uspill]
+  split <;> try split
+  all_goals
+    simp only [CWord.toNat_ofNat, CByte.toInt_zero, CByte.toInt_one, CByte.toInt_negOne] <;>
+    omega
+
+theorem CWord.uspill_overflow_range
+  (n : Nat) (total : Int)
+  (hMin : -(256 ^ n : Nat) ≤ total)
+  (hMax : total < 2 * (256 ^ n : Nat))
+:
+  -1 ≤ (CWord.uspill n total hMin hMax).2.toInt
+  ∧ (CWord.uspill n total hMin hMax).2.toInt ≤ 1
+:= by
+  simp only [CWord.uspill]
+  split <;> try split
+  all_goals
+    simp only [CByte.toInt_zero, CByte.toInt_one, CByte.toInt_negOne] <;>
+    omega
+
+theorem CWord.toInt_ispill
+  (n : Nat) (total : Int)
+  (hMin : CWord.minInt n - (256 ^ n : Nat) ≤ total)
+  (hMax : total ≤ CWord.maxInt n + (256 ^ n : Nat))
+:
+  total =
+    (CWord.ispill n total hMin hMax).1.toInt
+    + (256 ^ n : Nat) * (CWord.ispill n total hMin hMax).2.toInt
+:= by
+  simp only [CWord.ispill]
+  split <;> try split
+  all_goals
+    simp only [CWord.toInt_ofInt,
+      CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
+    omega
+
+theorem CWord.ispill_overflow_range
+  (n : Nat) (total : Int)
+  (hMin : CWord.minInt n - (256 ^ n : Nat) ≤ total)
+  (hMax : total ≤ CWord.maxInt n + (256 ^ n : Nat))
+:
+  -1 ≤ (CWord.ispill n total hMin hMax).2.toInt
+  ∧ (CWord.ispill n total hMin hMax).2.toInt ≤ 1
+:= by
+  simp only [CWord.ispill]
+  split <;> try split
+  all_goals
+    simp only [CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
+    omega
+
+def CWord.uadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  CWord.uspill n ((w₁.toNat : Int) + w₂.toNat) (by omega) (by omega)
+
+def CWord.iadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
+  have hRange := CWord.signed_range n
+  have hMin₁ := w₁.minInt_le_toInt
+  have hMax₁ := w₁.toInt_le_maxInt
+  have hMin₂ := w₂.minInt_le_toInt
+  have hMax₂ := w₂.toInt_le_maxInt
+  CWord.ispill n (w₁.toInt + w₂.toInt) (by omega) (by omega)
+
 def CWord.usub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
   have hBound₁ := w₁.toNat_lt
   have hBound₂ := w₂.toNat_lt
-  if hFits : w₂.toNat ≤ w₁.toNat then
-    (CWord.ofNat n (w₁.toNat - w₂.toNat) (by omega), 0)
-  else
-    (CWord.ofNat n (w₁.toNat + 256 ^ n - w₂.toNat) (by omega), -1)
+  CWord.uspill n ((w₁.toNat : Int) - w₂.toNat) (by omega) (by omega)
 
 def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
   have hRange := CWord.signed_range n
@@ -364,17 +436,7 @@ def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
   have hMax₁ := w₁.toInt_le_maxInt
   have hMin₂ := w₂.minInt_le_toInt
   have hMax₂ := w₂.toInt_le_maxInt
-  let total := w₁.toInt - w₂.toInt
-  if hBelow : total < CWord.minInt n then
-    (CWord.ofInt n (total + (256 ^ n : Nat))
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega), -1)
-  else if hAbove : CWord.maxInt n < total then
-    (CWord.ofInt n (total - (256 ^ n : Nat))
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega), 1)
-  else
-    (CWord.ofInt n total (by omega) (by omega), 0)
+  CWord.ispill n (w₁.toInt - w₂.toInt) (by omega) (by omega)
 
 def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CByte :=
   CByte.ofSign ((w₁.toNat : Int) - w₂.toNat)
@@ -407,12 +469,8 @@ theorem CWord.toNat_uadd
     (CWord.uadd w₁ w₂).1.toNat
     + (256 ^ n : Nat) * (CWord.uadd w₁ w₂).2.toInt
 := by
-  have hBound₁ := w₁.toNat_lt
-  have hBound₂ := w₂.toNat_lt
   simp only [CWord.uadd]
-  split <;>
-    simp only [CWord.toNat_ofNat, CByte.toInt_zero, CByte.toInt_one] <;>
-    omega
+  exact CWord.toNat_uspill _ _ _ _
 
 theorem CWord.uadd_overflow_range
   {n : Nat} (w₁ w₂ : CWord n)
@@ -421,9 +479,7 @@ theorem CWord.uadd_overflow_range
   ∧ (CWord.uadd w₁ w₂).2.toInt ≤ 1
 := by
   simp only [CWord.uadd]
-  split <;>
-    simp only [CByte.toInt_zero, CByte.toInt_one] <;>
-    omega
+  exact CWord.uspill_overflow_range _ _ _ _
 
 theorem CWord.toInt_iadd
   {n : Nat} (w₁ w₂ : CWord n)
@@ -433,11 +489,7 @@ theorem CWord.toInt_iadd
     + (256 ^ n : Nat) * (CWord.iadd w₁ w₂).2.toInt
 := by
   simp only [CWord.iadd]
-  split <;> try split
-  all_goals
-    simp only [CWord.toInt_ofInt,
-      CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
-    omega
+  exact CWord.toInt_ispill _ _ _ _
 
 theorem CWord.iadd_overflow_range
   {n : Nat} (w₁ w₂ : CWord n)
@@ -446,10 +498,7 @@ theorem CWord.iadd_overflow_range
   ∧ (CWord.iadd w₁ w₂).2.toInt ≤ 1
 := by
   simp only [CWord.iadd]
-  split <;> try split
-  all_goals
-    simp only [CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
-    omega
+  exact CWord.ispill_overflow_range _ _ _ _
 
 theorem CWord.toNat_usub
   {n : Nat} (w₁ w₂ : CWord n)
@@ -458,12 +507,8 @@ theorem CWord.toNat_usub
     (CWord.usub w₁ w₂).1.toNat
     + (256 ^ n : Nat) * (CWord.usub w₁ w₂).2.toInt
 := by
-  have hBound₁ := w₁.toNat_lt
-  have hBound₂ := w₂.toNat_lt
   simp only [CWord.usub]
-  split <;>
-    simp only [CWord.toNat_ofNat, CByte.toInt_zero, CByte.toInt_negOne] <;>
-    omega
+  exact CWord.toNat_uspill _ _ _ _
 
 theorem CWord.usub_overflow_range
   {n : Nat} (w₁ w₂ : CWord n)
@@ -472,9 +517,7 @@ theorem CWord.usub_overflow_range
   ∧ (CWord.usub w₁ w₂).2.toInt ≤ 1
 := by
   simp only [CWord.usub]
-  split <;>
-    simp only [CByte.toInt_zero, CByte.toInt_negOne] <;>
-    omega
+  exact CWord.uspill_overflow_range _ _ _ _
 
 theorem CWord.toInt_isub
   {n : Nat} (w₁ w₂ : CWord n)
@@ -484,11 +527,7 @@ theorem CWord.toInt_isub
     + (256 ^ n : Nat) * (CWord.isub w₁ w₂).2.toInt
 := by
   simp only [CWord.isub]
-  split <;> try split
-  all_goals
-    simp only [CWord.toInt_ofInt,
-      CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
-    omega
+  exact CWord.toInt_ispill _ _ _ _
 
 theorem CWord.isub_overflow_range
   {n : Nat} (w₁ w₂ : CWord n)
@@ -497,10 +536,7 @@ theorem CWord.isub_overflow_range
   ∧ (CWord.isub w₁ w₂).2.toInt ≤ 1
 := by
   simp only [CWord.isub]
-  split <;> try split
-  all_goals
-    simp only [CByte.toInt_negOne, CByte.toInt_zero, CByte.toInt_one] <;>
-    omega
+  exact CWord.ispill_overflow_range _ _ _ _
 
 theorem CWord.toInt_ucmp
   {n : Nat} (w₁ w₂ : CWord n)
