@@ -1396,6 +1396,7 @@ theorem Register.uadd_holds
     result.1.HoldsNat (.unsigned w) sum
     ∧ result.2.HoldsNat (.unsigned w) overflow
     ∧ a + b = sum + 256 ^ w.size * overflow
+    ∧ sum < 256 ^ w.size
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
   obtain ⟨ty₂, word₂⟩ := r₂
@@ -1406,7 +1407,7 @@ theorem Register.uadd_holds
   subst hValue₁
   subst hValue₂
   have hClean := TWord.ripple_clean CWord.uadd hClean₁ hClean₂
-  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _⟩
+  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _, CWord.toNat_lt _⟩
 
 
 theorem Register.iadd_holds
@@ -1545,6 +1546,7 @@ theorem Body.triple_uadd_inventory
     sumRegister.HoldsNat (.unsigned w) sum' →
     overflowRegister.HoldsNat (.unsigned w) overflow' →
     a' + b' = sum' + 256 ^ w.size * overflow' →
+    sum' < 256 ^ w.size →
     let updated := Frame.scatter inventory [sum, overflow]
       #v[some sumRegister, some overflowRegister]
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
@@ -1553,11 +1555,11 @@ theorem Body.triple_uadd_inventory
 := by
   obtain ⟨raw, hwf⟩ := stmt
   subst hUadd
-  obtain ⟨sum', overflow', hSum, hOverflow, hRel⟩ := Register.uadd_holds ha' hb'
+  obtain ⟨sum', overflow', hSum, hOverflow, hRel, hBound⟩ := Register.uadd_holds ha' hb'
   refine Body.triple_pure_inventory e [sum, overflow]
     #v[(Register.uadd w a b ha'.same_ty hb'.same_ty).1,
        (Register.uadd w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel)
+    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hBound)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1704,8 +1706,8 @@ elab "step_next" : tactic => withMainContext do
     let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
     evalTactic (← `(tactic| (
       refine Body.triple_uadd_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
-      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel
-      simp [Width.size] at hRel
+      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel hBound
+      simp [Width.size] at hRel hBound
       compute_inventory)))
   | ``Instruction.iadd =>
     let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
