@@ -1420,6 +1420,8 @@ theorem Register.iadd_holds
     result.1.HoldsInt (.signed w) sum
     ∧ result.2.HoldsInt .i8 overflow
     ∧ a + b = sum + (256 ^ w.size : Nat) * overflow
+    ∧ CWord.minInt w.size ≤ sum
+    ∧ sum ≤ CWord.maxInt w.size
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
   obtain ⟨ty₂, word₂⟩ := r₂
@@ -1430,7 +1432,8 @@ theorem Register.iadd_holds
   subst hValue₁
   subst hValue₂
   have hClean := TWord.ripple_clean CWord.iadd hClean₁ hClean₂
-  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_iadd _ _⟩
+  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_iadd _ _,
+    CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩
 
 
 theorem plan_uadd
@@ -1587,6 +1590,8 @@ theorem Body.triple_iadd_inventory
     sumRegister.HoldsInt (.signed w) sum' →
     overflowRegister.HoldsInt .i8 overflow' →
     a' + b' = sum' + (256 ^ w.size : Nat) * overflow' →
+    CWord.minInt w.size ≤ sum' →
+    sum' ≤ CWord.maxInt w.size →
     let updated := Frame.scatter inventory [sum, overflow]
       #v[some sumRegister, some overflowRegister]
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
@@ -1595,11 +1600,11 @@ theorem Body.triple_iadd_inventory
 := by
   obtain ⟨raw, hwf⟩ := stmt
   subst hIadd
-  obtain ⟨sum', overflow', hSum, hOverflow, hRel⟩ := Register.iadd_holds ha' hb'
+  obtain ⟨sum', overflow', hSum, hOverflow, hRel, hMin, hMax⟩ := Register.iadd_holds ha' hb'
   refine Body.triple_pure_inventory e [sum, overflow]
     #v[(Register.iadd w a b ha'.same_ty hb'.same_ty).1,
        (Register.iadd w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel)
+    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hMin hMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1714,8 +1719,10 @@ elab "step_next" : tactic => withMainContext do
     let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
     evalTactic (← `(tactic| (
       refine Body.triple_iadd_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
-      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel
+      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel hMin hMax
       simp [Width.size] at hRel
+      simp [Width.size, CWord.minInt] at hMin
+      simp [Width.size, CWord.maxInt] at hMax
       compute_inventory)))
   | ``Instruction.copy =>
     evalTactic (← `(tactic| (
