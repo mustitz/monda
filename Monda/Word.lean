@@ -51,6 +51,9 @@ def CWord.ofInt
     then CWord.ofNat n v.toNat (by unfold CWord.maxInt at hMax; omega)
     else CWord.ofNat n (v + (256 ^ n : Nat)).toNat (by omega)
 
+def CWord.wrap (n : Nat) (v : Nat) : CWord n :=
+  CWord.ofNat n (v % 256 ^ n) (by omega)
+
 theorem CWord.toNat_lt
   {n : Nat} (w : CWord n)
 :
@@ -186,5 +189,32 @@ theorem CWord.ofInt_toInt
   CWord.ofInt n w.toInt w.minInt_le_toInt w.toInt_le_maxInt = w
 :=
   CWord.toInt_inj.mp (CWord.toInt_ofInt n w.toInt _ _)
+
+theorem CWord.toNat_wrap
+  (n : Nat) (v : Nat)
+:
+  (CWord.wrap n v).toNat = v % 256 ^ n
+:=
+  CWord.toNat_ofNat n (v % 256 ^ n) _
+
+def CWord.uadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  let total := w₁.toNat + w₂.toNat
+  if hFits : total < 256 ^ n
+    then (CWord.ofNat n total hFits, CWord.ofNat n 0 (by omega))
+    else (CWord.ofNat n (total - 256 ^ n) (by omega), CWord.ofNat n 1 (by omega))
+
+theorem CWord.toNat_uadd
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  w₁.toNat + w₂.toNat =
+    (CWord.uadd w₁ w₂).1.toNat
+    + 256 ^ n * (CWord.uadd w₁ w₂).2.toNat
+:= by
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  simp only [CWord.uadd]
+  split <;> simp only [CWord.toNat_ofNat] <;> omega
 
 end Monda
