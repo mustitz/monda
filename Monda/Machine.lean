@@ -194,6 +194,12 @@ def Signature.iadd : Signature where
   inps   := fun w => [.signed w, .signed w]
   outs   := fun w => [.signed w, .i8]
 
+def Signature.usub : Signature where
+  Params := Width
+  guard  := fun _ => True
+  inps   := fun w => [.unsigned w, .unsigned w]
+  outs   := fun w => [.unsigned w, .i8]
+
 
 /-- A register value: a machine word, its bytes least significant
 first, regardless of `Endian` — `Endian` only governs the order
@@ -337,6 +343,16 @@ def Register.iadd
   let word₂ : TWord (Ty.signed w).w.size := hTy₂ ▸ r₂.word
   let result := TWord.iadd word₁ word₂
   (⟨.signed w, result.1⟩, ⟨.i8, result.2⟩)
+
+
+def Register.usub
+  (w : Width) (r₁ r₂ : Register)
+  (hTy₁ : r₁.ty = .unsigned w) (hTy₂ : r₂.ty = .unsigned w)
+: Register × Register :=
+  let word₁ : TWord (Ty.unsigned w).w.size := hTy₁ ▸ r₁.word
+  let word₂ : TWord (Ty.unsigned w).w.size := hTy₂ ▸ r₂.word
+  let result := TWord.usub word₁ word₂
+  (⟨.unsigned w, result.1⟩, ⟨.i8, result.2⟩)
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -614,7 +630,7 @@ theorem VM.run_set (s : State × Oracle) (st : State) (oracle : Oracle) :
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load | store | alloc | copy | uadd | iadd
+  | load | store | alloc | copy | uadd | iadd | usub
 
 
 def Instruction.signature : Instruction → Signature
@@ -639,6 +655,7 @@ def Instruction.signature : Instruction → Signature
   | .copy => Signature.copy
   | .uadd => Signature.uadd
   | .iadd => Signature.iadd
+  | .usub => Signature.usub
 
 
 def Instruction.plan.uadd (w : Width)
@@ -665,6 +682,18 @@ def Instruction.plan.iadd (w : Width)
   pure ⟨#v[result.1, result.2], hOutTypes⟩
 
 
+def Instruction.plan.usub (w : Width)
+  (inps : Vector Register 2)
+  (hInpTypes : SameTypes [.unsigned w, .unsigned w] inps)
+: VM { outs : Vector Register 2 // SameTypes [.unsigned w, .i8] outs } :=
+  let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
+  let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
+  let result  := Register.usub w inps[0] inps[1] hFirst hSecond
+  have hOutTypes : SameTypes [.unsigned w, .i8] #v[result.1, result.2] :=
+    SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
+  pure ⟨#v[result.1, result.2], hOutTypes⟩
+
+
 def Instruction.plan (_e : Endian)
   (instr : Instruction) (params : instr.signature.Params)
   (hGuard : instr.signature.guard params)
@@ -676,6 +705,7 @@ def Instruction.plan (_e : Endian)
   | .copy, _, _,      inps, hInpTypes => pure ⟨inps, hInpTypes⟩
   | .uadd, w, _,      inps, hInpTypes => Instruction.plan.uadd w inps hInpTypes
   | .iadd, w, _,      inps, hInpTypes => Instruction.plan.iadd w inps hInpTypes
+  | .usub, w, _,      inps, hInpTypes => Instruction.plan.usub w inps hInpTypes
   | _,    _, _,      _,    _         => throw .ub
 
 
