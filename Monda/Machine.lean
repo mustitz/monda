@@ -192,7 +192,7 @@ def Signature.iadd : Signature where
   Params := Width
   guard  := fun _ => True
   inps   := fun w => [.signed w, .signed w]
-  outs   := fun w => [.signed w, .signed w]
+  outs   := fun w => [.signed w, .i8]
 
 
 /-- A register value: a machine word, its bytes least significant
@@ -255,10 +255,10 @@ def SameTypes (tys : List Ty) (regs : Vector Register tys.length) : Prop :=
 
 
 theorem SameTypes.pair
-  {t : Ty} {first second : Register}
-  (hFirst : first.Fits t) (hSecond : second.Fits t)
+  {firstTy secondTy : Ty} {first second : Register}
+  (hFirst : first.Fits firstTy) (hSecond : second.Fits secondTy)
 :
-  SameTypes [t, t] #v[first, second]
+  SameTypes [firstTy, secondTy] #v[first, second]
 := by
   intro i
   match i with
@@ -336,7 +336,7 @@ def Register.iadd
   let word₁ : TWord (Ty.signed w).w.size := hTy₁ ▸ r₁.word
   let word₂ : TWord (Ty.signed w).w.size := hTy₂ ▸ r₂.word
   let result := TWord.iadd word₁ word₂
-  (⟨.signed w, result.1⟩, ⟨.signed w, result.2⟩)
+  (⟨.signed w, result.1⟩, ⟨.i8, result.2⟩)
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -656,11 +656,11 @@ def Instruction.plan.uadd (w : Width)
 def Instruction.plan.iadd (w : Width)
   (inps : Vector Register 2)
   (hInpTypes : SameTypes [.signed w, .signed w] inps)
-: VM { outs : Vector Register 2 // SameTypes [.signed w, .signed w] outs } :=
+: VM { outs : Vector Register 2 // SameTypes [.signed w, .i8] outs } :=
   let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
   let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
   let result  := Register.iadd w inps[0] inps[1] hFirst hSecond
-  have hOutTypes : SameTypes [.signed w, .signed w] #v[result.1, result.2] :=
+  have hOutTypes : SameTypes [.signed w, .i8] #v[result.1, result.2] :=
     SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
   pure ⟨#v[result.1, result.2], hOutTypes⟩
 
@@ -1417,7 +1417,7 @@ theorem Register.iadd_holds
   let result := Register.iadd w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
   ∃ sum overflow,
     result.1.HoldsInt (.signed w) sum
-    ∧ result.2.HoldsInt (.signed w) overflow
+    ∧ result.2.HoldsInt .i8 overflow
     ∧ a + b = sum + (256 ^ w.size : Nat) * overflow
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
@@ -1583,7 +1583,7 @@ theorem Body.triple_iadd_inventory
   (hb' : b.HoldsInt (.signed w) b')
   (hRest : ∀ (sumRegister overflowRegister : Register) (sum' overflow' : Int),
     sumRegister.HoldsInt (.signed w) sum' →
-    overflowRegister.HoldsInt (.signed w) overflow' →
+    overflowRegister.HoldsInt .i8 overflow' →
     a' + b' = sum' + (256 ^ w.size : Nat) * overflow' →
     let updated := Frame.scatter inventory [sum, overflow]
       #v[some sumRegister, some overflowRegister]
