@@ -153,7 +153,18 @@ structure Ty where
 
 abbrev Ty.ptr : Ty := ⟨.sz, .raw⟩
 
-abbrev Ty.u32 : Ty := ⟨.b4, .unsigned⟩
+abbrev Ty.unsigned (w : Width) : Ty := ⟨w, .unsigned⟩
+abbrev Ty.signed (w : Width) : Ty := ⟨w, .signed⟩
+
+abbrev Ty.u8  : Ty := .unsigned .b1
+abbrev Ty.u16 : Ty := .unsigned .b2
+abbrev Ty.u32 : Ty := .unsigned .b4
+abbrev Ty.u64 : Ty := .unsigned .b8
+
+abbrev Ty.i8  : Ty := .signed .b1
+abbrev Ty.i16 : Ty := .signed .b2
+abbrev Ty.i32 : Ty := .signed .b4
+abbrev Ty.i64 : Ty := .signed .b8
 
 
 structure Signature where
@@ -176,6 +187,12 @@ def Signature.add : Signature where
   guard  := fun t => t.f ≠ .raw
   inps   := fun t => [t, t]
   outs   := fun t => [t, t]
+
+def Signature.uadd : Signature where
+  Params := Width
+  guard  := fun _ => True
+  inps   := fun w => [.unsigned w, .unsigned w]
+  outs   := fun w => [.unsigned w, .unsigned w]
 
 
 /-- A register value: a machine word, its bytes least significant
@@ -212,6 +229,20 @@ theorem Register.HoldsNat.of_eq
   (hEq : n = m)
 :
   r.HoldsNat t m
+:= hEq ▸ hHolds
+
+
+structure Register.HoldsInt (r : Register) (t : Ty) (n : Int) : Prop where
+  same_ty    : r.ty = t
+  clean      : r.word.poisoned.isClean = true
+  same_value : r.word.values.toInt = n
+
+theorem Register.HoldsInt.of_eq
+  {r : Register} {t : Ty} {n m : Int}
+  (hHolds : r.HoldsInt t n)
+  (hEq : n = m)
+:
+  r.HoldsInt t m
 := hEq ▸ hHolds
 
 
@@ -300,6 +331,16 @@ def Register.add
     | .signed,   _        => TWord.iadd word₁ word₂
     | .raw,      hNumeric => absurd rfl hNumeric
   (⟨t, result.1⟩, ⟨t, result.2⟩)
+
+
+def Register.uadd
+  (w : Width) (r₁ r₂ : Register)
+  (hTy₁ : r₁.ty = .unsigned w) (hTy₂ : r₂.ty = .unsigned w)
+: Register × Register :=
+  let word₁ : TWord (Ty.unsigned w).w.size := hTy₁ ▸ r₁.word
+  let word₂ : TWord (Ty.unsigned w).w.size := hTy₂ ▸ r₂.word
+  let result := TWord.uadd word₁ word₂
+  (⟨.unsigned w, result.1⟩, ⟨.unsigned w, result.2⟩)
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -577,7 +618,7 @@ theorem VM.run_set (s : State × Oracle) (st : State) (oracle : Oracle) :
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load | store | alloc | copy | add
+  | load | store | alloc | copy | add | uadd
 
 
 def Instruction.signature : Instruction → Signature
@@ -601,6 +642,7 @@ def Instruction.signature : Instruction → Signature
     }
   | .copy => Signature.copy
   | .add => Signature.add
+  | .uadd => Signature.uadd
 
 
 def Instruction.plan.add (t : Ty)
@@ -615,6 +657,18 @@ def Instruction.plan.add (t : Ty)
   pure ⟨#v[result.1, result.2], hOutTypes⟩
 
 
+def Instruction.plan.uadd (w : Width)
+  (inps : Vector Register 2)
+  (hInpTypes : SameTypes [.unsigned w, .unsigned w] inps)
+: VM { outs : Vector Register 2 // SameTypes [.unsigned w, .unsigned w] outs } :=
+  let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
+  let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
+  let result  := Register.uadd w inps[0] inps[1] hFirst hSecond
+  have hOutTypes : SameTypes [.unsigned w, .unsigned w] #v[result.1, result.2] :=
+    SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
+  pure ⟨#v[result.1, result.2], hOutTypes⟩
+
+
 def Instruction.plan (_e : Endian)
   (instr : Instruction) (params : instr.signature.Params)
   (hGuard : instr.signature.guard params)
@@ -625,6 +679,7 @@ def Instruction.plan (_e : Endian)
   match instr, params, hGuard, inps, hInpTypes with
   | .copy, _, _,      inps, hInpTypes => pure ⟨inps, hInpTypes⟩
   | .add,  t, hGuard, inps, hInpTypes => Instruction.plan.add t inps hInpTypes hGuard
+  | .uadd, w, _,      inps, hInpTypes => Instruction.plan.uadd w inps hInpTypes
   | _,    _, _,      _,    _         => throw .ub
 
 
@@ -1356,6 +1411,30 @@ theorem Register.add_unsigned
   have hClean := TWord.ripple_clean CWord.uadd hclean₁ hclean₂
   exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _⟩
 
+
+theorem Register.uadd_holds
+  {w : Width} {r₁ r₂ : Register} {a b : Nat}
+  (hHolds₁ : r₁.HoldsNat (.unsigned w) a)
+  (hHolds₂ : r₂.HoldsNat (.unsigned w) b)
+:
+  let result := Register.uadd w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
+  ∃ sum overflow,
+    result.1.HoldsNat (.unsigned w) sum
+    ∧ result.2.HoldsNat (.unsigned w) overflow
+    ∧ a + b = sum + 256 ^ w.size * overflow
+:= by
+  obtain ⟨ty₁, word₁⟩ := r₁
+  obtain ⟨ty₂, word₂⟩ := r₂
+  obtain ⟨hTy₁, hClean₁, hValue₁⟩ := hHolds₁
+  obtain ⟨hTy₂, hClean₂, hValue₂⟩ := hHolds₂
+  cases hTy₁
+  cases hTy₂
+  subst hValue₁
+  subst hValue₂
+  have hClean := TWord.ripple_clean CWord.uadd hClean₁ hClean₂
+  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _⟩
+
+
 theorem plan_add
   (e : Endian) {frame : Frame}
   (t : Ty) (i₁ i₂ i₃ i₄ : Slot frame)
@@ -1370,6 +1449,22 @@ theorem plan_add
            (Register.add t regs[i₁] regs[i₂] hTy₁ hTy₂ hwf.valid_params).2]), st, oracle)
 := rfl
 
+
+theorem plan_uadd
+  (e : Endian) {frame : Frame}
+  (w : Width) (first second sum overflow : Slot frame)
+  (hwf : (⟨.uadd, w, [first, second], [sum, overflow]⟩ : Stmt.Raw frame).WF)
+  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
+  (hTy₁ : regs[first].ty = .unsigned w) (hTy₂ : regs[second].ty = .unsigned w)
+  (st : State) (oracle : Oracle)
+:
+  (plan e [⟨⟨.uadd, w, [first, second], [sum, overflow]⟩, hwf⟩] regs hTypes).run st oracle
+    = (.ok (Frame.scatter regs [sum, overflow]
+        #v[(Register.uadd w regs[first] regs[second] hTy₁ hTy₂).1,
+           (Register.uadd w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
+:= rfl
+
+
 theorem Body.ahalts_add
   (e : Endian) {frame : Frame} (P : Frame.Assert frame)
   (t : Ty) (i₁ i₂ i₃ i₄ : Slot frame)
@@ -1383,6 +1478,23 @@ theorem Body.ahalts_add
   have hTy₁ : regs[i₁].ty = t := by rw [(hTypes i₁).same_ty]; simpa using hInps.1
   have hTy₂ : regs[i₂].ty = t := by rw [(hTypes i₂).same_ty]; simpa using hInps.2
   exact ⟨_, st, oracle, plan_add e t i₁ i₂ i₃ i₄ hwf regs hTypes hTy₁ hTy₂ st oracle⟩
+
+theorem Body.ahalts_uadd
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
+  (w : Width) (first second sum overflow : Slot frame)
+  (hwf : (⟨.uadd, w, [first, second], [sum, overflow]⟩ : Stmt.Raw frame).WF)
+:
+  Body.AHalts e P [⟨⟨.uadd, w, [first, second], [sum, overflow]⟩, hwf⟩]
+:= by
+  intro regs hTypes st oracle hP
+  have hInputs := hwf.same_inps
+  simp [Instruction.signature, Signature.uadd] at hInputs
+  have hTypeFirst : regs[first].ty = .unsigned w := by
+    rw [(hTypes first).same_ty]; simpa using hInputs.1
+  have hTypeSecond : regs[second].ty = .unsigned w := by
+    rw [(hTypes second).same_ty]; simpa using hInputs.2
+  exact ⟨_, st, oracle,
+    plan_uadd e w first second sum overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
 
 theorem Body.triple_add_unsigned_wp
   (e : Endian) {frame : Frame} (Q : Frame.Assert frame)
@@ -1456,6 +1568,56 @@ theorem Body.triple_add_unsigned_inventory
     intro regs' hTypes' st' oracle' hR'
     obtain ⟨sum, ovf, sum', ovf', hSum, hOvf, hRel, hDescribesUpdated⟩ := hR'
     exact hRest sum ovf sum' ovf' hSum hOvf hRel regs' hTypes' st' oracle' hDescribesUpdated
+
+theorem Body.triple_uadd_inventory
+  (e : Endian)
+  {frame : Frame}
+  {Q : Frame.Assert frame}
+  {rest : Body frame}
+  {inventory : Inventory frame}
+  {stmt : Stmt frame}
+  {w : Width}
+  {first second sum overflow : Slot frame}
+  {a b : Register}
+  {a' b' : Nat}
+  (hUadd : stmt.val = ⟨.uadd, w, [first, second], [sum, overflow]⟩)
+  (ha : inventory[first] = some a)
+  (hb : inventory[second] = some b)
+  (ha' : a.HoldsNat (.unsigned w) a')
+  (hb' : b.HoldsNat (.unsigned w) b')
+  (hRest : ∀ (sumRegister overflowRegister : Register) (sum' overflow' : Nat),
+    sumRegister.HoldsNat (.unsigned w) sum' →
+    overflowRegister.HoldsNat (.unsigned w) overflow' →
+    a' + b' = sum' + 256 ^ w.size * overflow' →
+    let updated := Frame.scatter inventory [sum, overflow]
+      #v[some sumRegister, some overflowRegister]
+    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+:= by
+  obtain ⟨raw, hwf⟩ := stmt
+  subst hUadd
+  obtain ⟨sum', overflow', hSum, hOverflow, hRel⟩ := Register.uadd_holds ha' hb'
+  refine Body.triple_cons e _
+    (fun regs' _ => Inventory.Describes
+      (Frame.scatter inventory [sum, overflow]
+        #v[some (Register.uadd w a b ha'.same_ty hb'.same_ty).1,
+           some (Register.uadd w a b ha'.same_ty hb'.same_ty).2]) regs')
+    Q _ rest ?hPR (hRest _ _ sum' overflow' hSum hOverflow hRel)
+  case hPR =>
+    intro regs hTypes st oracle hDescribes regs' st' oracle' hrun
+    have hEq₁ : regs[first] = a := hDescribes first a ha
+    have hEq₂ : regs[second] = b := hDescribes second b hb
+    subst hEq₁
+    subst hEq₂
+    rw [plan_uadd e w first second sum overflow hwf regs hTypes ha'.same_ty hb'.same_ty
+      st oracle] at hrun
+    injection hrun with hok _
+    injection hok with hregs
+    subst hregs
+    simpa using Inventory.describes_scatter inventory regs [sum, overflow]
+      #v[(Register.uadd w regs[first] regs[second] ha'.same_ty hb'.same_ty).1,
+         (Register.uadd w regs[first] regs[second] ha'.same_ty hb'.same_ty).2] hDescribes
 
 theorem plan_copy
   (e : Endian) {frame : Frame}
@@ -1557,6 +1719,14 @@ elab "step_next" : tactic => withMainContext do
     evalTactic (← `(tactic| (
       refine Body.triple_add_unsigned_inventory _ rfl rfl rfl rfl (by assumption) (by assumption) ?_
       intro $sum $ovf $sum' $ovf' $hSum $hOvf hRel
+      simp [Width.size] at hRel
+      compute_inventory)))
+  | ``Instruction.uadd =>
+    let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
+    let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
+    evalTactic (← `(tactic| (
+      refine Body.triple_uadd_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
+      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel
       simp [Width.size] at hRel
       compute_inventory)))
   | ``Instruction.copy =>

@@ -10,8 +10,8 @@ def triple_u32 : Fn := #fn
   }
   legend := #v["value", "tripled", "doubled", none, none]
   body := [
-    #inst %doubled, %3 := add Ty.u32 %value %value,
-    #inst %tripled, %4 := add Ty.u32 %doubled %value
+    #inst %doubled, %3 := uadd .b4 %value %value,
+    #inst %tripled, %4 := uadd .b4 %doubled %value
   ]
 
 def triple_u32_pre
@@ -45,10 +45,10 @@ theorem triple_u32_ahalts
 := by
   apply Fn.ahalts_of_body
   exact Body.ahalts_cons e _ (fun _ _ => True) _ _
-    (Body.ahalts_add e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩
+    (Body.ahalts_uadd e _ .b4 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩
       (by decide))
     (fun regs hTypes st oracle hP regs' st' oracle' hrun => trivial)
-    (Body.ahalts_add e _ .u32 ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩
+    (Body.ahalts_uadd e _ .b4 ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩
       (by decide))
 
 theorem triple_u32_total

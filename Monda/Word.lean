@@ -275,17 +275,17 @@ structure TWord (n : Nat) where
   values   : CWord n
   poisoned : Taint n
 
-def TWord.ripple {n : Nat}
-  (op : CWord n → CWord n → CWord n × CWord n)
+def TWord.ripple {n overflowSize : Nat}
+  (op : CWord n → CWord n → CWord n × CWord overflowSize)
   (w₁ w₂ : TWord n)
-: TWord n × TWord n :=
+: TWord n × TWord overflowSize :=
   let result := op w₁.values w₂.values
   let taint := Taint.ripple w₁.poisoned w₂.poisoned
-  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
+  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate overflowSize (!taint.isClean)⟩)
 
 theorem TWord.ripple_clean
-  {n : Nat}
-  (op : CWord n → CWord n → CWord n × CWord n)
+  {n overflowSize : Nat}
+  (op : CWord n → CWord n → CWord n × CWord overflowSize)
   {w₁ w₂ : TWord n}
   (hClean₁ : w₁.poisoned.isClean)
   (hClean₂ : w₂.poisoned.isClean)
@@ -345,23 +345,17 @@ def CWord.iadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
     (CWord.ofInt n total (by omega) (by omega),
      CWord.ofInt n 0 (by omega) (by omega))
 
-def CWord.usub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+def CWord.usub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord 1 :=
   have hBound₁ := w₁.toNat_lt
   have hBound₂ := w₂.toNat_lt
   if hFits : w₂.toNat ≤ w₁.toNat then
     (CWord.ofNat n (w₁.toNat - w₂.toNat) (by omega),
-     CWord.ofInt n 0 (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
+     CWord.ofInt 1 0 (by decide) (by decide))
   else
     (CWord.ofNat n (w₁.toNat + 256 ^ n - w₂.toNat) (by omega),
-     CWord.ofInt n (-1) (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
+     CWord.ofInt 1 (-1) (by decide) (by decide))
 
-def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
-  have hSize : 256 ^ n = 1 ∨ 256 ≤ 256 ^ n := by
-    cases n with
-    | zero => exact .inl rfl
-    | succ n =>
-      have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
-      exact .inr (by rw [Nat.pow_succ]; omega)
+def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord 1 :=
   have hRange := CWord.signed_range n
   have hMin₁ := w₁.minInt_le_toInt
   have hMax₁ := w₁.toInt_le_maxInt
@@ -372,19 +366,15 @@ def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
     (CWord.ofInt n (total + (256 ^ n : Nat))
        (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
        (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
-     CWord.ofInt n (-1)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
+     CWord.ofInt 1 (-1) (by decide) (by decide))
   else if hAbove : CWord.maxInt n < total then
     (CWord.ofInt n (total - (256 ^ n : Nat))
        (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
        (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
-     CWord.ofInt n 1
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
+     CWord.ofInt 1 1 (by decide) (by decide))
   else
     (CWord.ofInt n total (by omega) (by omega),
-     CWord.ofInt n 0 (by omega) (by omega))
+     CWord.ofInt 1 0 (by decide) (by decide))
 
 def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CWord 1 :=
   CWord.ofSign ((w₁.toNat : Int) - w₂.toNat)
@@ -398,10 +388,10 @@ def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
 def TWord.iadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
   TWord.ripple CWord.iadd w₁ w₂
 
-def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord 1 :=
   TWord.ripple CWord.usub w₁ w₂
 
-def TWord.isub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+def TWord.isub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord 1 :=
   TWord.ripple CWord.isub w₁ w₂
 
 def TWord.ucmp {n : Nat} (w₁ w₂ : TWord n) : TWord 1 :=

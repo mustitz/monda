@@ -9,7 +9,7 @@ def double_u32 : Fn := #fn
     auxs := [Ty.u32]
   }
   legend := #v["value", "doubled", none]
-  body := [#inst %doubled, %2 := add Ty.u32 %value %value]
+  body := [#inst %doubled, %2 := uadd .b4 %value %value]
 
 def double_u32_pre
   (a : Register)
@@ -40,7 +40,7 @@ theorem double_u32_ahalts
   Fn.AHalts e double_u32 (double_u32_pre a a')
 := by
   apply Fn.ahalts_of_body
-  apply Body.ahalts_add e _ .u32 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩
+  apply Body.ahalts_uadd e _ .b4 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩
     (by decide)
 
 theorem double_u32_total
