@@ -1531,6 +1531,35 @@ theorem Register.usub_holds
     hOverflow.1, hOverflow.2⟩
 
 
+theorem Register.isub_holds
+  {w : Width} {r₁ r₂ : Register} {a b : Int}
+  (hHolds₁ : r₁.HoldsInt (.signed w) a)
+  (hHolds₂ : r₂.HoldsInt (.signed w) b)
+:
+  let result := Register.isub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
+  ∃ difference overflow,
+    result.1.HoldsInt (.signed w) difference
+    ∧ result.2.HoldsInt .i8 overflow
+    ∧ a - b = difference + (256 ^ w.size : Nat) * overflow
+    ∧ CWord.minInt w.size ≤ difference
+    ∧ difference ≤ CWord.maxInt w.size
+    ∧ -1 ≤ overflow
+    ∧ overflow ≤ 1
+:= by
+  obtain ⟨ty₁, word₁⟩ := r₁
+  obtain ⟨ty₂, word₂⟩ := r₂
+  obtain ⟨hTy₁, hClean₁, hValue₁⟩ := hHolds₁
+  obtain ⟨hTy₂, hClean₂, hValue₂⟩ := hHolds₂
+  cases hTy₁
+  cases hTy₂
+  subst hValue₁
+  subst hValue₂
+  have hClean := TWord.ripple_clean CWord.isub hClean₁ hClean₂
+  have hOverflow := CWord.isub_overflow_range word₁.values word₂.values
+  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_isub _ _,
+    CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _, hOverflow.1, hOverflow.2⟩
+
+
 theorem plan_uadd
   (e : Endian) {frame : Frame}
   (w : Width) (first second sum overflow : Slot frame)
@@ -1573,6 +1602,21 @@ theorem plan_usub
     = (.ok (Frame.scatter regs [difference, overflow]
         #v[(Register.usub w regs[first] regs[second] hTy₁ hTy₂).1,
            (Register.usub w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
+:= rfl
+
+
+theorem plan_isub
+  (e : Endian) {frame : Frame}
+  (w : Width) (first second difference overflow : Slot frame)
+  (hwf : (⟨.isub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
+  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
+  (hTy₁ : regs[first].ty = .signed w) (hTy₂ : regs[second].ty = .signed w)
+  (st : State) (oracle : Oracle)
+:
+  (plan e [⟨⟨.isub, w, [first, second], [difference, overflow]⟩, hwf⟩] regs hTypes).run st oracle
+    = (.ok (Frame.scatter regs [difference, overflow]
+        #v[(Register.isub w regs[first] regs[second] hTy₁ hTy₂).1,
+           (Register.isub w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
 := rfl
 
 
@@ -1626,6 +1670,23 @@ theorem Body.ahalts_usub
     rw [(hTypes second).same_ty]; simpa using hInputs.2
   exact ⟨_, st, oracle,
     plan_usub e w first second difference overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
+
+theorem Body.ahalts_isub
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
+  (w : Width) (first second difference overflow : Slot frame)
+  (hwf : (⟨.isub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
+:
+  Body.AHalts e P [⟨⟨.isub, w, [first, second], [difference, overflow]⟩, hwf⟩]
+:= by
+  intro regs hTypes st oracle hP
+  have hInputs := hwf.same_inps
+  simp [Instruction.signature, Signature.isub] at hInputs
+  have hTypeFirst : regs[first].ty = .signed w := by
+    rw [(hTypes first).same_ty]; simpa using hInputs.1
+  have hTypeSecond : regs[second].ty = .signed w := by
+    rw [(hTypes second).same_ty]; simpa using hInputs.2
+  exact ⟨_, st, oracle,
+    plan_isub e w first second difference overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
 
 theorem Body.triple_pure_inventory
   (e : Endian)
@@ -1790,6 +1851,52 @@ theorem Body.triple_usub_inventory
   subst hEq₂
   exact plan_usub e w first second difference overflow hwf regs hTypes ha'.same_ty hb'.same_ty st oracle
 
+theorem Body.triple_isub_inventory
+  (e : Endian)
+  {frame : Frame}
+  {Q : Frame.Assert frame}
+  {rest : Body frame}
+  {inventory : Inventory frame}
+  {stmt : Stmt frame}
+  {w : Width}
+  {first second difference overflow : Slot frame}
+  {a b : Register}
+  {a' b' : Int}
+  (hIsub : stmt.val = ⟨.isub, w, [first, second], [difference, overflow]⟩)
+  (ha : inventory[first] = some a)
+  (hb : inventory[second] = some b)
+  (ha' : a.HoldsInt (.signed w) a')
+  (hb' : b.HoldsInt (.signed w) b')
+  (hRest : ∀ (differenceRegister overflowRegister : Register) (difference' overflow' : Int),
+    differenceRegister.HoldsInt (.signed w) difference' →
+    overflowRegister.HoldsInt .i8 overflow' →
+    a' - b' = difference' + (256 ^ w.size : Nat) * overflow' →
+    CWord.minInt w.size ≤ difference' →
+    difference' ≤ CWord.maxInt w.size →
+    -1 ≤ overflow' →
+    overflow' ≤ 1 →
+    let updated := Frame.scatter inventory [difference, overflow]
+      #v[some differenceRegister, some overflowRegister]
+    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+:= by
+  obtain ⟨raw, hwf⟩ := stmt
+  subst hIsub
+  obtain ⟨difference', overflow', hDifference, hOverflow, hRel, hMin, hMax, hOverflowMin, hOverflowMax⟩ :=
+    Register.isub_holds ha' hb'
+  refine Body.triple_pure_inventory e [difference, overflow]
+    #v[(Register.isub w a b ha'.same_ty hb'.same_ty).1,
+       (Register.isub w a b ha'.same_ty hb'.same_ty).2]
+    ?_ (by simpa using
+      hRest _ _ difference' overflow' hDifference hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
+  intro regs hTypes st oracle hDescribes
+  have hEq₁ : regs[first] = a := hDescribes first a ha
+  have hEq₂ : regs[second] = b := hDescribes second b hb
+  subst hEq₁
+  subst hEq₂
+  exact plan_isub e w first second difference overflow hwf regs hTypes ha'.same_ty hb'.same_ty st oracle
+
 theorem plan_copy
   (e : Endian) {frame : Frame}
   (t : Ty) (source target : Slot frame)
@@ -1909,6 +2016,16 @@ elab "step_next" : tactic => withMainContext do
       refine Body.triple_usub_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
       intro $difference $overflow $difference' $overflow' $hDifference $hOverflow hRel hBound hOverflowMin hOverflowMax
       simp [Width.size] at hRel hBound
+      compute_inventory)))
+  | ``Instruction.isub =>
+    let (difference, difference', hDifference) ← factIdents cellNames[0]! "difference"
+    let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
+    evalTactic (← `(tactic| (
+      refine Body.triple_isub_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
+      intro $difference $overflow $difference' $overflow' $hDifference $hOverflow hRel hMin hMax hOverflowMin hOverflowMax
+      simp [Width.size] at hRel
+      simp [Width.size, CWord.minInt] at hMin
+      simp [Width.size, CWord.maxInt] at hMax
       compute_inventory)))
   | ``Instruction.copy =>
     evalTactic (← `(tactic| (
