@@ -39,13 +39,16 @@ They have their own AST, semantics and primitives on top of MuVM.
 
 ## Machine
 
-- `Register`: `Width`, `Facet` and `Grains w.size`.
-  Least significant byte first, independent of `Endian`.
-- `Byte`: a number and a poison mark.
+- `CWord n`: `n` clean bytes, a machine number.
+  Operations on it and their theorems are in `Word.lean`.
+- `Taint n`: a poison mark for each of `n` bytes
+- `TWord n`: a `CWord` plus a `Taint`.
   Poison is a number nothing may rely on.
-- `Grain`: a `Byte` or a pointer fragment
-- A numeric register holds no pointer fragments: `Register.WF`.
-  This is a ban checked by proofs, not `ub`.
+- `Register`: `Width`, `Facet` and `TWord w.size`.
+  Least significant byte first, independent of `Endian`.
+  Registers hold no pointers yet.
+- `Grain`: a cell of memory, a `Byte` or a pointer fragment.
+  `Byte` is a number and a poison mark.
 - `Pointer`: a `Provenance` (`null` or `heap b`) plus an offset.
   Memory is numbered blocks.
   `qHeapAllocs` hands out fresh uids, never reused; `State.WF`.
@@ -59,10 +62,12 @@ They have their own AST, semantics and primitives on top of MuVM.
 `load`, `store` and `alloc` stop with `ub` for now.
 - `Endian` is a parameter of a run and does not change during it
 - `copy` moves a register of any type as is.
-  Poison marks and pointer fragments go with it.
-- `add` computes on poisoned bytes as on any other.
+  Poison marks go with it.
+- `add` computes through `Word.lean`, on poisoned bytes as on any other.
   The sum is poisoned from the first poisoned byte up.
-  The overflow flag is poisoned if any input byte is.
+  The overflow is a word of the same type as the arguments.
+  It is 0 or 1 for unsigned `add`, and 0, 1 or -1 for signed.
+  All of it is poisoned if any input byte is.
 
 ## Proofs
 

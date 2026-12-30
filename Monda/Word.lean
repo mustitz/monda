@@ -307,14 +307,31 @@ theorem CWord.toInt_iadd
   split <;> try split
   all_goals simp only [CWord.toInt_ofInt] <;> omega
 
-def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
-  let result := CWord.uadd w₁.values w₂.values
+def TWord.ripple {n : Nat}
+  (op : CWord n → CWord n → CWord n × CWord n)
+  (w₁ w₂ : TWord n)
+: TWord n × TWord n :=
+  let result := op w₁.values w₂.values
   let taint := Taint.ripple w₁.poisoned w₂.poisoned
   (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
 
+theorem TWord.ripple_clean
+  {n : Nat}
+  (op : CWord n → CWord n → CWord n × CWord n)
+  {w₁ w₂ : TWord n}
+  (hClean₁ : w₁.poisoned.isClean)
+  (hClean₂ : w₂.poisoned.isClean)
+:
+  (TWord.ripple op w₁ w₂).1.poisoned.isClean ∧
+  (TWord.ripple op w₁ w₂).2.poisoned.isClean
+:= by
+  have hSum := (Taint.ripple_isClean _ _).mpr ⟨hClean₁, hClean₂⟩
+  exact ⟨hSum, by simp only [TWord.ripple, hSum]; simp [Taint.isClean]⟩
+
+def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  TWord.ripple CWord.uadd w₁ w₂
+
 def TWord.iadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
-  let result := CWord.iadd w₁.values w₂.values
-  let taint := Taint.ripple w₁.poisoned w₂.poisoned
-  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
+  TWord.ripple CWord.iadd w₁ w₂
 
 end Monda
