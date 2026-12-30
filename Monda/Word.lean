@@ -1,0 +1,115 @@
+/-!
+# Word
+
+Machine numbers of `n` bytes, operations on them and theorems. Knows
+nothing about poison or pointers.
+-/
+
+namespace Monda
+
+abbrev CByte := UInt8
+
+abbrev CWord (n : Nat) := Vector CByte n
+
+/-- Word to a number, least-significant byte first. -/
+
+def CWord.toNat : {n : Nat} → CWord n → Nat
+  | 0,     _ => 0
+  | _ + 1, w => w.head.toNat + 256 * CWord.toNat w.tail
+
+def CWord.cons {n : Nat} (b : CByte) (w : CWord n) : CWord (n+1) :=
+  (#v[b] ++ w).cast (by omega : 1 + n = n + 1)
+
+
+/-- Number to a word, excess discarded modulo `256 ^ n`. -/
+
+def CWord.ofNat : (n : Nat) → (v : Nat) → v < 256 ^ n → CWord n
+  | 0,     _, _ => #v[]
+  | n + 1, v, h =>
+    have hRest : v / 256 < 256 ^ n := by omega
+    CWord.cons (UInt8.ofNat v) (CWord.ofNat n (v / 256) hRest)
+
+theorem CWord.toNat_lt
+  {n : Nat} (w : CWord n)
+:
+  w.toNat < 256 ^ n
+:= by
+  induction n with
+  | zero => simp [CWord.toNat]
+  | succ n ih =>
+    have hb := w.head.toNat_lt
+    have hw : CWord.toNat w.tail < 256 ^ n := ih w.tail
+    show w.head.toNat + 256 * CWord.toNat w.tail < 256 ^ (n + 1)
+    omega
+
+theorem CWord.cons_head_tail
+  {n : Nat} (w : CWord (n+1))
+: CWord.cons w.head w.tail = w := by
+  apply Vector.toArray_inj.mp
+  rw [CWord.cons, Vector.toArray_cast, Vector.toArray_append]
+  grind [Vector.head, Vector.tail]
+
+theorem CWord.ofNat_toNat
+  {n : Nat} (w : CWord n)
+:
+  CWord.ofNat n w.toNat w.toNat_lt = w
+:= by
+  induction n with
+  | zero => exact Vector.eq_empty.symm
+  | succ n ih =>
+    have hSplit : w.toNat = w.head.toNat + 256 * CWord.toNat w.tail := rfl
+    have hByte := w.head.toNat_lt
+    have hHead : UInt8.ofNat w.toNat = w.head := by simp [hSplit]
+    have hTail : w.toNat / 256 = CWord.toNat w.tail := by omega
+    have ihApplied : CWord.ofNat n (CWord.toNat w.tail) _ = w.tail := ih w.tail
+    simp only [CWord.ofNat, hHead, hTail, ihApplied]
+    exact CWord.cons_head_tail w
+
+theorem CWord.head_cons
+  {n : Nat} (b : CByte) (w : CWord n)
+:
+  (CWord.cons b w).head = b
+:= by
+  simp [CWord.cons, Vector.head]
+
+theorem CWord.tail_cons
+  {n : Nat} (b : CByte) (w : CWord n)
+:
+  (CWord.cons b w).tail = w
+:= by
+  apply Vector.toArray_inj.mp
+  simp [CWord.cons, Vector.tail]
+
+theorem CWord.toNat_cons
+  {n : Nat} (b : CByte) (w : CWord n)
+:
+  (CWord.cons b w).toNat = b.toNat + 256 * w.toNat
+:= by
+  rw [CWord.toNat, CWord.head_cons, CWord.tail_cons]
+  rfl
+
+theorem CWord.toNat_ofNat
+  (n : Nat) (v : Nat) (h : v < 256 ^ n)
+:
+  (CWord.ofNat n v h).toNat = v
+:= by
+  induction n generalizing v with
+  | zero => exact (Nat.lt_one_iff.mp h).symm
+  | succ n ih =>
+    rw [CWord.ofNat, CWord.toNat_cons, ih (v / 256) (by omega)]
+    exact Nat.mod_add_div v 256
+
+theorem CWord.toNat_inj
+  {n : Nat} {w₁ w₂ : CWord n}
+:
+  w₁.toNat = w₂.toNat ↔ w₁ = w₂
+:= by
+  constructor
+  · intro hNat
+    have hBack := CWord.ofNat_toNat w₁
+    simp only [hNat] at hBack
+    exact hBack.symm.trans (CWord.ofNat_toNat w₂)
+  · intro hWord
+    rw [hWord]
+
+end Monda
