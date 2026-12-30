@@ -535,17 +535,17 @@ def setBlockAt (st : State) (p : Pointer) (block : HeapBlock) : State :=
   | .heap b => st.updateBlock b (some block)
 
 
-inductive Stop
+inductive Abort
   | ub
   | fuel
   deriving Repr, DecidableEq
 
 
-abbrev VM := ExceptT Stop (StateM $ State × Oracle)
+abbrev VM := ExceptT Abort (StateM $ State × Oracle)
 
 
 def VM.run {α : Type} (m : VM α) (st : State) (oracle : Oracle)
-: Except Stop α × State × Oracle :=
+: Except Abort α × State × Oracle :=
   (ExceptT.run m).run (st, oracle)
 
 
@@ -555,7 +555,7 @@ theorem VM.run_bind
 :
   (action >>= continuation).run st oracle = match action.run st oracle with
     | (.ok value, st₁, oracle₁) => (continuation value).run st₁ oracle₁
-    | (.error stop, st₁, oracle₁) => (.error stop, st₁, oracle₁)
+    | (.error abort, st₁, oracle₁) => (.error abort, st₁, oracle₁)
 := by
   simp only [VM.run, ExceptT.run_bind, StateT.run_bind]
   obtain ⟨result, st₁, oracle₁⟩ := StateT.run (ExceptT.run action) (st, oracle)
@@ -939,10 +939,10 @@ theorem Body.ahalts_cons
     refine ⟨regs', st', oracle', ?_⟩
     simp only [plan, VM.run_bind, hStep]
     exact hrun2
-  | error stop =>
+  | error abort =>
     exfalso
     obtain ⟨regs₁', st₁', oracle₁', hrun1⟩ := hAHalts1 regs hTypes st oracle hP
-    have hErrorRun : (plan e [s] regs hTypes).run st oracle = (.error stop, st₁, oracle₁) := by
+    have hErrorRun : (plan e [s] regs hTypes).run st oracle = (.error abort, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
     rw [hErrorRun] at hrun1
     simp at hrun1
@@ -991,7 +991,7 @@ theorem Body.triple_cons
       rfl
     have hR := hPR regs hTypes st oracle hP regs₁.val st₁ oracle₁ hSingletonRun
     exact hRQ regs₁.val regs₁.property st₁ oracle₁ hR regs' st' oracle' hrun
-  | error stop =>
+  | error abort =>
     rw [hStep] at hrun
     simp at hrun
 
@@ -1137,8 +1137,8 @@ theorem Fn.triple_of_body
     subst hOracle
     exact hFrameTriple (f.enter args oracle).2 hTypes st (f.enter args oracle).1
       ⟨args, oracle, rfl, hP⟩ regs' st₁ oracle₁ hStep
-  | error stop =>
-    have hFullRun : (f.plan e args hArgTypes).run st oracle = (.error stop, st₁, oracle₁) := by
+  | error abort =>
+    have hFullRun : (f.plan e args hArgTypes).run st oracle = (.error abort, st₁, oracle₁) := by
       simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hStep]
     rw [hFullRun] at hrun
     simp at hrun
