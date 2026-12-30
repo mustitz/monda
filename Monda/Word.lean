@@ -359,4 +359,49 @@ theorem CWord.toNat_usub
 def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
   TWord.ripple CWord.usub w₁ w₂
 
+def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  have hSize : 256 ^ n = 1 ∨ 256 ≤ 256 ^ n := by
+    cases n with
+    | zero => exact .inl rfl
+    | succ n =>
+      have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
+      exact .inr (by rw [Nat.pow_succ]; omega)
+  have hRange := CWord.signed_range n
+  have hMin₁ := w₁.minInt_le_toInt
+  have hMax₁ := w₁.toInt_le_maxInt
+  have hMin₂ := w₂.minInt_le_toInt
+  have hMax₂ := w₂.toInt_le_maxInt
+  let total := w₁.toInt - w₂.toInt
+  if hBelow : total < CWord.minInt n then
+    (CWord.ofInt n (total + (256 ^ n : Nat))
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
+     CWord.ofInt n (-1)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
+  else if hAbove : CWord.maxInt n < total then
+    (CWord.ofInt n (total - (256 ^ n : Nat))
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
+     CWord.ofInt n 1
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
+  else
+    (CWord.ofInt n total (by omega) (by omega),
+     CWord.ofInt n 0 (by omega) (by omega))
+
+theorem CWord.toInt_isub
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  w₁.toInt - w₂.toInt =
+    (CWord.isub w₁ w₂).1.toInt
+    + (256 ^ n : Nat) * (CWord.isub w₁ w₂).2.toInt
+:= by
+  simp only [CWord.isub]
+  split <;> try split
+  all_goals simp only [CWord.toInt_ofInt] <;> omega
+
+def TWord.isub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  TWord.ripple CWord.isub w₁ w₂
+
 end Monda
