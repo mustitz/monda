@@ -24,6 +24,7 @@ Design decisions are in [DESIGN.md](DESIGN.md).
   `double_u32` and `triple_u32` also have `_ahalts`, `_total` and `_correct`.
   `_ahalts` is proved by hand.
 - Partial triples and separate `AHalts` for bodies and functions, all over `plan`
+- Machine numbers of `n` bytes in `Word.lean`: add, sub and compare, unsigned and signed, with theorems
 
 ## Next steps
 
