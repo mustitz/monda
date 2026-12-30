@@ -262,17 +262,17 @@ theorem CWord.ofInt_toInt
 :=
   CWord.toInt_inj.mp (CWord.toInt_ofInt n w.toInt _ _)
 
-def CWord.ofSign (number : Int) : CWord 1 :=
-  if number < 0 then #v[255]
-  else if 0 < number then #v[1]
-  else #v[0]
+def CByte.ofSign (number : Int) : CByte :=
+  if number < 0 then -1
+  else if 0 < number then 1
+  else 0
 
-theorem CWord.toInt_ofSign
+theorem CByte.toInt_ofSign
   (number : Int)
 :
-  (CWord.ofSign number).toInt = number.sign
+  (CByte.ofSign number).toInt = number.sign
 := by
-  unfold CWord.ofSign
+  unfold CByte.ofSign
   split
   · next hNegative => rw [Int.sign_eq_neg_one_iff_neg.mpr hNegative]; decide
   · split
@@ -311,14 +311,14 @@ def TWord.isTrumped {n : Nat} (w₁ w₂ : TWord n) : Bool :=
       ∧ w₁.values[j] ≠ w₂.values[j])
 
 def TWord.trump {n : Nat}
-  (op : CWord n → CWord n → CWord 1)
+  (op : CWord n → CWord n → CByte)
   (w₁ w₂ : TWord n)
 : TWord 1 :=
-  ⟨op w₁.values w₂.values, #v[!TWord.isTrumped w₁ w₂]⟩
+  ⟨#v[op w₁.values w₂.values], #v[!TWord.isTrumped w₁ w₂]⟩
 
 theorem TWord.trump_clean
   {n : Nat}
-  (op : CWord n → CWord n → CWord 1)
+  (op : CWord n → CWord n → CByte)
   {w₁ w₂ : TWord n}
   (hClean₁ : w₁.poisoned.isClean)
   (hClean₂ : w₂.poisoned.isClean)
@@ -376,11 +376,11 @@ def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
   else
     (CWord.ofInt n total (by omega) (by omega), 0)
 
-def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CWord 1 :=
-  CWord.ofSign ((w₁.toNat : Int) - w₂.toNat)
+def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CByte :=
+  CByte.ofSign ((w₁.toNat : Int) - w₂.toNat)
 
-def CWord.icmp {n : Nat} (w₁ w₂ : CWord n) : CWord 1 :=
-  CWord.ofSign (w₁.toInt - w₂.toInt)
+def CWord.icmp {n : Nat} (w₁ w₂ : CWord n) : CByte :=
+  CByte.ofSign (w₁.toInt - w₂.toInt)
 
 def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord 1 :=
   TWord.ripple CWord.uadd w₁ w₂
@@ -461,13 +461,13 @@ theorem CWord.toInt_ucmp
 :
   (CWord.ucmp w₁ w₂).toInt = ((w₁.toNat : Int) - w₂.toNat).sign
 :=
-  CWord.toInt_ofSign _
+  CByte.toInt_ofSign _
 
 theorem CWord.toInt_icmp
   {n : Nat} (w₁ w₂ : CWord n)
 :
   (CWord.icmp w₁ w₂).toInt = (w₁.toInt - w₂.toInt).sign
 :=
-  CWord.toInt_ofSign _
+  CByte.toInt_ofSign _
 
 end Monda
