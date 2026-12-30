@@ -6,7 +6,7 @@ def double_u32 : Fn := #fn
   frame := {
     args := [Ty.u32]
     rets := [Ty.u32]
-    auxs := [Ty.u32]
+    auxs := [Ty.i8]
   }
   legend := #v["value", "doubled", none]
   body := [#inst %doubled, %2 := uadd .b4 %value %value]

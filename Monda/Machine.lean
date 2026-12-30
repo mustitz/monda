@@ -186,7 +186,7 @@ def Signature.uadd : Signature where
   Params := Width
   guard  := fun _ => True
   inps   := fun w => [.unsigned w, .unsigned w]
-  outs   := fun w => [.unsigned w, .unsigned w]
+  outs   := fun w => [.unsigned w, .i8]
 
 def Signature.iadd : Signature where
   Params := Width
@@ -326,7 +326,7 @@ def Register.uadd
   let word₁ : TWord (Ty.unsigned w).w.size := hTy₁ ▸ r₁.word
   let word₂ : TWord (Ty.unsigned w).w.size := hTy₂ ▸ r₂.word
   let result := TWord.uadd word₁ word₂
-  (⟨.unsigned w, result.1⟩, ⟨.unsigned w, result.2⟩)
+  (⟨.unsigned w, result.1⟩, ⟨.i8, result.2⟩)
 
 
 def Register.iadd
@@ -644,11 +644,11 @@ def Instruction.signature : Instruction → Signature
 def Instruction.plan.uadd (w : Width)
   (inps : Vector Register 2)
   (hInpTypes : SameTypes [.unsigned w, .unsigned w] inps)
-: VM { outs : Vector Register 2 // SameTypes [.unsigned w, .unsigned w] outs } :=
+: VM { outs : Vector Register 2 // SameTypes [.unsigned w, .i8] outs } :=
   let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
   let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
   let result  := Register.uadd w inps[0] inps[1] hFirst hSecond
-  have hOutTypes : SameTypes [.unsigned w, .unsigned w] #v[result.1, result.2] :=
+  have hOutTypes : SameTypes [.unsigned w, .i8] #v[result.1, result.2] :=
     SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
   pure ⟨#v[result.1, result.2], hOutTypes⟩
 
@@ -1394,8 +1394,8 @@ theorem Register.uadd_holds
   let result := Register.uadd w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
   ∃ sum overflow,
     result.1.HoldsNat (.unsigned w) sum
-    ∧ result.2.HoldsNat (.unsigned w) overflow
-    ∧ a + b = sum + 256 ^ w.size * overflow
+    ∧ result.2.HoldsInt .i8 overflow
+    ∧ (a : Int) + b = sum + (256 ^ w.size : Nat) * overflow
     ∧ sum < 256 ^ w.size
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
@@ -1542,10 +1542,10 @@ theorem Body.triple_uadd_inventory
   (hb : inventory[second] = some b)
   (ha' : a.HoldsNat (.unsigned w) a')
   (hb' : b.HoldsNat (.unsigned w) b')
-  (hRest : ∀ (sumRegister overflowRegister : Register) (sum' overflow' : Nat),
+  (hRest : ∀ (sumRegister overflowRegister : Register) (sum' : Nat) (overflow' : Int),
     sumRegister.HoldsNat (.unsigned w) sum' →
-    overflowRegister.HoldsNat (.unsigned w) overflow' →
-    a' + b' = sum' + 256 ^ w.size * overflow' →
+    overflowRegister.HoldsInt .i8 overflow' →
+    (a' : Int) + b' = sum' + (256 ^ w.size : Nat) * overflow' →
     sum' < 256 ^ w.size →
     let updated := Frame.scatter inventory [sum, overflow]
       #v[some sumRegister, some overflowRegister]

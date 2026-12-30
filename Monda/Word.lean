@@ -320,13 +320,13 @@ theorem TWord.trump_clean
   simp [Taint.isClean] at hClean₁ hClean₂
   simp [TWord.trump, TWord.isTrumped, Taint.isClean, hClean₁, hClean₂]
 
-def CWord.uadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+def CWord.uadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord 1 :=
   have hBound₁ := w₁.toNat_lt
   have hBound₂ := w₂.toNat_lt
   let total := w₁.toNat + w₂.toNat
   if hFits : total < 256 ^ n
-    then (CWord.ofNat n total hFits, CWord.ofNat n 0 (by omega))
-    else (CWord.ofNat n (total - 256 ^ n) (by omega), CWord.ofNat n 1 (by omega))
+    then (CWord.ofNat n total hFits, CWord.ofInt 1 0 (by decide) (by decide))
+    else (CWord.ofNat n (total - 256 ^ n) (by omega), CWord.ofInt 1 1 (by decide) (by decide))
 
 def CWord.iadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord 1 :=
   have hRange := CWord.signed_range n
@@ -382,7 +382,7 @@ def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CWord 1 :=
 def CWord.icmp {n : Nat} (w₁ w₂ : CWord n) : CWord 1 :=
   CWord.ofSign (w₁.toInt - w₂.toInt)
 
-def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord 1 :=
   TWord.ripple CWord.uadd w₁ w₂
 
 def TWord.iadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord 1 :=
@@ -403,14 +403,14 @@ def TWord.icmp {n : Nat} (w₁ w₂ : TWord n) : TWord 1 :=
 theorem CWord.toNat_uadd
   {n : Nat} (w₁ w₂ : CWord n)
 :
-  w₁.toNat + w₂.toNat =
+  (w₁.toNat : Int) + w₂.toNat =
     (CWord.uadd w₁ w₂).1.toNat
-    + 256 ^ n * (CWord.uadd w₁ w₂).2.toNat
+    + (256 ^ n : Nat) * (CWord.uadd w₁ w₂).2.toInt
 := by
   have hBound₁ := w₁.toNat_lt
   have hBound₂ := w₂.toNat_lt
   simp only [CWord.uadd]
-  split <;> simp only [CWord.toNat_ofNat] <;> omega
+  split <;> simp only [CWord.toNat_ofNat, CWord.toInt_ofInt] <;> omega
 
 theorem CWord.toInt_iadd
   {n : Nat} (w₁ w₂ : CWord n)

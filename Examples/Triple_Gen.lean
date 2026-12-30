@@ -6,7 +6,7 @@ def triple_u32 : Fn := #fn
   frame := {
     args := [Ty.u32]
     rets := [Ty.u32]
-    auxs := [Ty.u32, Ty.u32, Ty.u32]
+    auxs := [Ty.u32, Ty.i8, Ty.i8]
   }
   legend := #v["value", "tripled", "doubled", none, none]
   body := [
