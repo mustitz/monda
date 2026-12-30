@@ -331,44 +331,44 @@ theorem poisonRegisters_sameTypes (tape : Tape UInt8) (tys : List Ty) :
       (ih (tape := (tape.ask ty.w.size).1))
 
 
+def Register.apply
+  (firstTy secondTy resultTy : Ty)
+  (op : TWord firstTy.w.size → TWord secondTy.w.size → TWord resultTy.w.size × TWord 1)
+  (r₁ r₂ : Register)
+  (hTy₁ : r₁.ty = firstTy) (hTy₂ : r₂.ty = secondTy)
+: Register × Register :=
+  let word₁ : TWord firstTy.w.size := hTy₁ ▸ r₁.word
+  let word₂ : TWord secondTy.w.size := hTy₂ ▸ r₂.word
+  let result := op word₁ word₂
+  (⟨resultTy, result.1⟩, ⟨.i8, result.2⟩)
+
+
 def Register.uadd
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .unsigned w) (hTy₂ : r₂.ty = .unsigned w)
 : Register × Register :=
-  let word₁ : TWord (Ty.unsigned w).w.size := hTy₁ ▸ r₁.word
-  let word₂ : TWord (Ty.unsigned w).w.size := hTy₂ ▸ r₂.word
-  let result := TWord.uadd word₁ word₂
-  (⟨.unsigned w, result.1⟩, ⟨.i8, result.2⟩)
+  Register.apply (.unsigned w) (.unsigned w) (.unsigned w) TWord.uadd r₁ r₂ hTy₁ hTy₂
 
 
 def Register.iadd
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .signed w) (hTy₂ : r₂.ty = .signed w)
 : Register × Register :=
-  let word₁ : TWord (Ty.signed w).w.size := hTy₁ ▸ r₁.word
-  let word₂ : TWord (Ty.signed w).w.size := hTy₂ ▸ r₂.word
-  let result := TWord.iadd word₁ word₂
-  (⟨.signed w, result.1⟩, ⟨.i8, result.2⟩)
+  Register.apply (.signed w) (.signed w) (.signed w) TWord.iadd r₁ r₂ hTy₁ hTy₂
 
 
 def Register.usub
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .unsigned w) (hTy₂ : r₂.ty = .unsigned w)
 : Register × Register :=
-  let word₁ : TWord (Ty.unsigned w).w.size := hTy₁ ▸ r₁.word
-  let word₂ : TWord (Ty.unsigned w).w.size := hTy₂ ▸ r₂.word
-  let result := TWord.usub word₁ word₂
-  (⟨.unsigned w, result.1⟩, ⟨.i8, result.2⟩)
+  Register.apply (.unsigned w) (.unsigned w) (.unsigned w) TWord.usub r₁ r₂ hTy₁ hTy₂
 
 
 def Register.isub
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .signed w) (hTy₂ : r₂.ty = .signed w)
 : Register × Register :=
-  let word₁ : TWord (Ty.signed w).w.size := hTy₁ ▸ r₁.word
-  let word₂ : TWord (Ty.signed w).w.size := hTy₂ ▸ r₂.word
-  let result := TWord.isub word₁ word₂
-  (⟨.signed w, result.1⟩, ⟨.i8, result.2⟩)
+  Register.apply (.signed w) (.signed w) (.signed w) TWord.isub r₁ r₂ hTy₁ hTy₂
 
 
 /-- One allocated block of memory: an array of grains. An unwritten
@@ -675,50 +675,16 @@ def Instruction.signature : Instruction → Signature
   | .isub => Signature.isub
 
 
-def Instruction.plan.uadd (w : Width)
+def Instruction.plan.apply
+  {firstTy secondTy resultTy : Ty}
+  (op : TWord firstTy.w.size → TWord secondTy.w.size → TWord resultTy.w.size × TWord 1)
   (inps : Vector Register 2)
-  (hInpTypes : SameTypes [.unsigned w, .unsigned w] inps)
-: VM { outs : Vector Register 2 // SameTypes [.unsigned w, .i8] outs } :=
+  (hInpTypes : SameTypes [firstTy, secondTy] inps)
+: VM { outs : Vector Register 2 // SameTypes [resultTy, .i8] outs } :=
   let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
   let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
-  let result  := Register.uadd w inps[0] inps[1] hFirst hSecond
-  have hOutTypes : SameTypes [.unsigned w, .i8] #v[result.1, result.2] :=
-    SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
-  pure ⟨#v[result.1, result.2], hOutTypes⟩
-
-
-def Instruction.plan.iadd (w : Width)
-  (inps : Vector Register 2)
-  (hInpTypes : SameTypes [.signed w, .signed w] inps)
-: VM { outs : Vector Register 2 // SameTypes [.signed w, .i8] outs } :=
-  let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
-  let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
-  let result  := Register.iadd w inps[0] inps[1] hFirst hSecond
-  have hOutTypes : SameTypes [.signed w, .i8] #v[result.1, result.2] :=
-    SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
-  pure ⟨#v[result.1, result.2], hOutTypes⟩
-
-
-def Instruction.plan.usub (w : Width)
-  (inps : Vector Register 2)
-  (hInpTypes : SameTypes [.unsigned w, .unsigned w] inps)
-: VM { outs : Vector Register 2 // SameTypes [.unsigned w, .i8] outs } :=
-  let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
-  let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
-  let result  := Register.usub w inps[0] inps[1] hFirst hSecond
-  have hOutTypes : SameTypes [.unsigned w, .i8] #v[result.1, result.2] :=
-    SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
-  pure ⟨#v[result.1, result.2], hOutTypes⟩
-
-
-def Instruction.plan.isub (w : Width)
-  (inps : Vector Register 2)
-  (hInpTypes : SameTypes [.signed w, .signed w] inps)
-: VM { outs : Vector Register 2 // SameTypes [.signed w, .i8] outs } :=
-  let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
-  let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
-  let result  := Register.isub w inps[0] inps[1] hFirst hSecond
-  have hOutTypes : SameTypes [.signed w, .i8] #v[result.1, result.2] :=
+  let result  := Register.apply firstTy secondTy resultTy op inps[0] inps[1] hFirst hSecond
+  have hOutTypes : SameTypes [resultTy, .i8] #v[result.1, result.2] :=
     SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
   pure ⟨#v[result.1, result.2], hOutTypes⟩
 
@@ -732,10 +698,10 @@ def Instruction.plan (_e : Endian)
        SameTypes (instr.signature.outs params) outs } :=
   match instr, params, hGuard, inps, hInpTypes with
   | .copy, _, _,      inps, hInpTypes => pure ⟨inps, hInpTypes⟩
-  | .uadd, w, _,      inps, hInpTypes => Instruction.plan.uadd w inps hInpTypes
-  | .iadd, w, _,      inps, hInpTypes => Instruction.plan.iadd w inps hInpTypes
-  | .usub, w, _,      inps, hInpTypes => Instruction.plan.usub w inps hInpTypes
-  | .isub, w, _,      inps, hInpTypes => Instruction.plan.isub w inps hInpTypes
+  | .uadd, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.uadd inps hInpTypes
+  | .iadd, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.iadd inps hInpTypes
+  | .usub, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.usub inps hInpTypes
+  | .isub, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.isub inps hInpTypes
   | _,    _, _,      _,    _         => throw .ub
 
 
