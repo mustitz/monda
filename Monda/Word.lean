@@ -9,8 +9,6 @@ namespace Monda
 
 abbrev CByte := UInt8
 
-abbrev CWord (n : Nat) := Vector CByte n
-
 abbrev Taint (n : Nat) := Vector Bool n
 
 def Taint.isClean {n : Nat} (t : Taint n) : Bool :=
@@ -58,88 +56,24 @@ theorem Taint.ripple_dirty
   simp [Taint.ripple]
   exact ⟨i, hLe, .inl hDirty⟩
 
-structure TWord (n : Nat) where
-  values   : CWord n
-  poisoned : Taint n
-
-/-- Word to a number, least-significant byte first. -/
-
-def CWord.toNat : {n : Nat} → CWord n → Nat
-  | 0,     _ => 0
-  | _ + 1, w => w.head.toNat + 256 * CWord.toNat w.tail
-
-def CWord.cons {n : Nat} (b : CByte) (w : CWord n) : CWord (n+1) :=
-  (#v[b] ++ w).cast (by omega : 1 + n = n + 1)
-
-
-/-- Number to a word, excess discarded modulo `256 ^ n`. -/
-
-def CWord.ofNat : (n : Nat) → (v : Nat) → v < 256 ^ n → CWord n
-  | 0,     _, _ => #v[]
-  | n + 1, v, h =>
-    have hRest : v / 256 < 256 ^ n := by omega
-    CWord.cons (UInt8.ofNat v) (CWord.ofNat n (v / 256) hRest)
-
 def CWord.minInt (n : Nat) : Int := -(256 ^ n / 2 : Nat)
 def CWord.maxInt (n : Nat) : Int := ((256 ^ n - 1) / 2 : Nat)
 
-/-- Word to a signed number, two's complement. -/
+abbrev CWord (n : Nat) := Vector CByte n
 
-def CWord.toInt {n : Nat} (w : CWord n) : Int :=
-  if 2 * w.toNat < 256 ^ n
-    then w.toNat
-    else (w.toNat : Int) - (256 ^ n : Nat)
-
-def CWord.ofInt
-  (n : Nat) (v : Int)
-  (_hMin : CWord.minInt n ≤ v)
-  (hMax : v ≤ CWord.maxInt n)
+theorem CWord.signed_range
+  (n : Nat)
 :
-  CWord n
-:=
+  CWord.minInt n ≤ 0 ∧
+  0 ≤ CWord.maxInt n ∧
+  CWord.maxInt n - CWord.minInt n + 1 = (256 ^ n : Nat)
+:= by
   have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
-  if hSign : 0 ≤ v
-    then CWord.ofNat n v.toNat (by unfold CWord.maxInt at hMax; omega)
-    else CWord.ofNat n (v + (256 ^ n : Nat)).toNat (by omega)
+  unfold CWord.minInt CWord.maxInt
+  omega
 
-def CWord.wrap (n : Nat) (v : Nat) : CWord n :=
-  CWord.ofNat n (v % 256 ^ n) (by omega)
-
-theorem CWord.toNat_lt
-  {n : Nat} (w : CWord n)
-:
-  w.toNat < 256 ^ n
-:= by
-  induction n with
-  | zero => simp [CWord.toNat]
-  | succ n ih =>
-    have hb := w.head.toNat_lt
-    have hw : CWord.toNat w.tail < 256 ^ n := ih w.tail
-    show w.head.toNat + 256 * CWord.toNat w.tail < 256 ^ (n + 1)
-    omega
-
-theorem CWord.cons_head_tail
-  {n : Nat} (w : CWord (n+1))
-: CWord.cons w.head w.tail = w := by
-  apply Vector.toArray_inj.mp
-  rw [CWord.cons, Vector.toArray_cast, Vector.toArray_append]
-  grind [Vector.head, Vector.tail]
-
-theorem CWord.ofNat_toNat
-  {n : Nat} (w : CWord n)
-:
-  CWord.ofNat n w.toNat w.toNat_lt = w
-:= by
-  induction n with
-  | zero => exact Vector.eq_empty.symm
-  | succ n ih =>
-    have hSplit : w.toNat = w.head.toNat + 256 * CWord.toNat w.tail := rfl
-    have hByte := w.head.toNat_lt
-    have hHead : UInt8.ofNat w.toNat = w.head := by simp [hSplit]
-    have hTail : w.toNat / 256 = CWord.toNat w.tail := by omega
-    have ihApplied : CWord.ofNat n (CWord.toNat w.tail) _ = w.tail := ih w.tail
-    simp only [CWord.ofNat, hHead, hTail, ihApplied]
-    exact CWord.cons_head_tail w
+def CWord.cons {n : Nat} (b : CByte) (w : CWord n) : CWord (n+1) :=
+  (#v[b] ++ w).cast (by omega : 1 + n = n + 1)
 
 theorem CWord.head_cons
   {n : Nat} (b : CByte) (w : CWord n)
@@ -156,6 +90,40 @@ theorem CWord.tail_cons
   apply Vector.toArray_inj.mp
   simp [CWord.cons, Vector.tail]
 
+theorem CWord.cons_head_tail
+  {n : Nat} (w : CWord (n+1))
+: CWord.cons w.head w.tail = w := by
+  apply Vector.toArray_inj.mp
+  rw [CWord.cons, Vector.toArray_cast, Vector.toArray_append]
+  grind [Vector.head, Vector.tail]
+
+/-- Word to a number, least-significant byte first. -/
+
+def CWord.toNat : {n : Nat} → CWord n → Nat
+  | 0,     _ => 0
+  | _ + 1, w => w.head.toNat + 256 * CWord.toNat w.tail
+
+/-- Number to a word, excess discarded modulo `256 ^ n`. -/
+
+def CWord.ofNat : (n : Nat) → (v : Nat) → v < 256 ^ n → CWord n
+  | 0,     _, _ => #v[]
+  | n + 1, v, h =>
+    have hRest : v / 256 < 256 ^ n := by omega
+    CWord.cons (UInt8.ofNat v) (CWord.ofNat n (v / 256) hRest)
+
+theorem CWord.toNat_lt
+  {n : Nat} (w : CWord n)
+:
+  w.toNat < 256 ^ n
+:= by
+  induction n with
+  | zero => simp [CWord.toNat]
+  | succ n ih =>
+    have hb := w.head.toNat_lt
+    have hw : CWord.toNat w.tail < 256 ^ n := ih w.tail
+    show w.head.toNat + 256 * CWord.toNat w.tail < 256 ^ (n + 1)
+    omega
+
 theorem CWord.toNat_cons
   {n : Nat} (b : CByte) (w : CWord n)
 :
@@ -163,6 +131,25 @@ theorem CWord.toNat_cons
 := by
   rw [CWord.toNat, CWord.head_cons, CWord.tail_cons]
   rfl
+
+def CWord.wrap (n : Nat) (v : Nat) : CWord n :=
+  CWord.ofNat n (v % 256 ^ n) (by omega)
+
+theorem CWord.ofNat_toNat
+  {n : Nat} (w : CWord n)
+:
+  CWord.ofNat n w.toNat w.toNat_lt = w
+:= by
+  induction n with
+  | zero => exact Vector.eq_empty.symm
+  | succ n ih =>
+    have hSplit : w.toNat = w.head.toNat + 256 * CWord.toNat w.tail := rfl
+    have hByte := w.head.toNat_lt
+    have hHead : UInt8.ofNat w.toNat = w.head := by simp [hSplit]
+    have hTail : w.toNat / 256 = CWord.toNat w.tail := by omega
+    have ihApplied : CWord.ofNat n (CWord.toNat w.tail) _ = w.tail := ih w.tail
+    simp only [CWord.ofNat, hHead, hTail, ihApplied]
+    exact CWord.cons_head_tail w
 
 theorem CWord.toNat_ofNat
   (n : Nat) (v : Nat) (h : v < 256 ^ n)
@@ -187,6 +174,32 @@ theorem CWord.toNat_inj
     exact hBack.symm.trans (CWord.ofNat_toNat w₂)
   · intro hWord
     rw [hWord]
+
+theorem CWord.toNat_wrap
+  (n : Nat) (v : Nat)
+:
+  (CWord.wrap n v).toNat = v % 256 ^ n
+:=
+  CWord.toNat_ofNat n (v % 256 ^ n) _
+
+/-- Word to a signed number, two's complement. -/
+
+def CWord.toInt {n : Nat} (w : CWord n) : Int :=
+  if 2 * w.toNat < 256 ^ n
+    then w.toNat
+    else (w.toNat : Int) - (256 ^ n : Nat)
+
+def CWord.ofInt
+  (n : Nat) (v : Int)
+  (_hMin : CWord.minInt n ≤ v)
+  (hMax : v ≤ CWord.maxInt n)
+:
+  CWord n
+:=
+  have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
+  if hSign : 0 ≤ v
+    then CWord.ofNat n v.toNat (by unfold CWord.maxInt at hMax; omega)
+    else CWord.ofNat n (v + (256 ^ n : Nat)).toNat (by omega)
 
 theorem CWord.toInt_ofInt
   (n : Nat) (v : Int)
@@ -241,169 +254,6 @@ theorem CWord.ofInt_toInt
 :=
   CWord.toInt_inj.mp (CWord.toInt_ofInt n w.toInt _ _)
 
-theorem CWord.toNat_wrap
-  (n : Nat) (v : Nat)
-:
-  (CWord.wrap n v).toNat = v % 256 ^ n
-:=
-  CWord.toNat_ofNat n (v % 256 ^ n) _
-
-def CWord.uadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
-  have hBound₁ := w₁.toNat_lt
-  have hBound₂ := w₂.toNat_lt
-  let total := w₁.toNat + w₂.toNat
-  if hFits : total < 256 ^ n
-    then (CWord.ofNat n total hFits, CWord.ofNat n 0 (by omega))
-    else (CWord.ofNat n (total - 256 ^ n) (by omega), CWord.ofNat n 1 (by omega))
-
-theorem CWord.toNat_uadd
-  {n : Nat} (w₁ w₂ : CWord n)
-:
-  w₁.toNat + w₂.toNat =
-    (CWord.uadd w₁ w₂).1.toNat
-    + 256 ^ n * (CWord.uadd w₁ w₂).2.toNat
-:= by
-  have hBound₁ := w₁.toNat_lt
-  have hBound₂ := w₂.toNat_lt
-  simp only [CWord.uadd]
-  split <;> simp only [CWord.toNat_ofNat] <;> omega
-
-theorem CWord.signed_range
-  (n : Nat)
-:
-  CWord.minInt n ≤ 0 ∧
-  0 ≤ CWord.maxInt n ∧
-  CWord.maxInt n - CWord.minInt n + 1 = (256 ^ n : Nat)
-:= by
-  have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
-  unfold CWord.minInt CWord.maxInt
-  omega
-
-def CWord.iadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
-  have hRange := CWord.signed_range n
-  have hMin₁ := w₁.minInt_le_toInt
-  have hMax₁ := w₁.toInt_le_maxInt
-  have hMin₂ := w₂.minInt_le_toInt
-  have hMax₂ := w₂.toInt_le_maxInt
-  let total := w₁.toInt + w₂.toInt
-  if hBelow : total < CWord.minInt n then
-    (CWord.ofInt n (total + (256 ^ n : Nat)) (by omega) (by omega),
-     CWord.ofInt n (-1) (by omega) (by omega))
-  else if hAbove : CWord.maxInt n < total then
-    (CWord.ofInt n (total - (256 ^ n : Nat)) (by omega) (by omega),
-     CWord.ofInt n 1 (by omega) (by omega))
-  else
-    (CWord.ofInt n total (by omega) (by omega),
-     CWord.ofInt n 0 (by omega) (by omega))
-
-theorem CWord.toInt_iadd
-  {n : Nat} (w₁ w₂ : CWord n)
-:
-  w₁.toInt + w₂.toInt =
-    (CWord.iadd w₁ w₂).1.toInt
-    + (256 ^ n : Nat) * (CWord.iadd w₁ w₂).2.toInt
-:= by
-  simp only [CWord.iadd]
-  split <;> try split
-  all_goals simp only [CWord.toInt_ofInt] <;> omega
-
-def TWord.ripple {n : Nat}
-  (op : CWord n → CWord n → CWord n × CWord n)
-  (w₁ w₂ : TWord n)
-: TWord n × TWord n :=
-  let result := op w₁.values w₂.values
-  let taint := Taint.ripple w₁.poisoned w₂.poisoned
-  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
-
-theorem TWord.ripple_clean
-  {n : Nat}
-  (op : CWord n → CWord n → CWord n × CWord n)
-  {w₁ w₂ : TWord n}
-  (hClean₁ : w₁.poisoned.isClean)
-  (hClean₂ : w₂.poisoned.isClean)
-:
-  (TWord.ripple op w₁ w₂).1.poisoned.isClean ∧
-  (TWord.ripple op w₁ w₂).2.poisoned.isClean
-:= by
-  have hSum := (Taint.ripple_isClean _ _).mpr ⟨hClean₁, hClean₂⟩
-  exact ⟨hSum, by simp only [TWord.ripple, hSum]; simp [Taint.isClean]⟩
-
-def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
-  TWord.ripple CWord.uadd w₁ w₂
-
-def TWord.iadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
-  TWord.ripple CWord.iadd w₁ w₂
-
-def CWord.usub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
-  have hBound₁ := w₁.toNat_lt
-  have hBound₂ := w₂.toNat_lt
-  if hFits : w₂.toNat ≤ w₁.toNat then
-    (CWord.ofNat n (w₁.toNat - w₂.toNat) (by omega),
-     CWord.ofInt n 0 (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
-  else
-    (CWord.ofNat n (w₁.toNat + 256 ^ n - w₂.toNat) (by omega),
-     CWord.ofInt n (-1) (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
-
-theorem CWord.toNat_usub
-  {n : Nat} (w₁ w₂ : CWord n)
-:
-  (w₁.toNat : Int) - w₂.toNat =
-    (CWord.usub w₁ w₂).1.toNat
-    + (256 ^ n : Nat) * (CWord.usub w₁ w₂).2.toInt
-:= by
-  have hBound₁ := w₁.toNat_lt
-  have hBound₂ := w₂.toNat_lt
-  simp only [CWord.usub]
-  split <;> simp only [CWord.toNat_ofNat, CWord.toInt_ofInt] <;> omega
-
-def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
-  TWord.ripple CWord.usub w₁ w₂
-
-def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
-  have hSize : 256 ^ n = 1 ∨ 256 ≤ 256 ^ n := by
-    cases n with
-    | zero => exact .inl rfl
-    | succ n =>
-      have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
-      exact .inr (by rw [Nat.pow_succ]; omega)
-  have hRange := CWord.signed_range n
-  have hMin₁ := w₁.minInt_le_toInt
-  have hMax₁ := w₁.toInt_le_maxInt
-  have hMin₂ := w₂.minInt_le_toInt
-  have hMax₂ := w₂.toInt_le_maxInt
-  let total := w₁.toInt - w₂.toInt
-  if hBelow : total < CWord.minInt n then
-    (CWord.ofInt n (total + (256 ^ n : Nat))
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
-     CWord.ofInt n (-1)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
-  else if hAbove : CWord.maxInt n < total then
-    (CWord.ofInt n (total - (256 ^ n : Nat))
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
-     CWord.ofInt n 1
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
-       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
-  else
-    (CWord.ofInt n total (by omega) (by omega),
-     CWord.ofInt n 0 (by omega) (by omega))
-
-theorem CWord.toInt_isub
-  {n : Nat} (w₁ w₂ : CWord n)
-:
-  w₁.toInt - w₂.toInt =
-    (CWord.isub w₁ w₂).1.toInt
-    + (256 ^ n : Nat) * (CWord.isub w₁ w₂).2.toInt
-:= by
-  simp only [CWord.isub]
-  split <;> try split
-  all_goals simp only [CWord.toInt_ofInt] <;> omega
-
-def TWord.isub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
-  TWord.ripple CWord.isub w₁ w₂
-
 def CWord.ofSign (n : Nat) [NeZero n] (number : Int) : CWord n :=
   if number < 0 then CWord.wrap n (256 ^ n - 1)
   else if 0 < number then CWord.wrap n 1
@@ -439,15 +289,30 @@ theorem CWord.toInt_ofSign
       rw [CWord.toInt, CWord.toNat_wrap, hMod, if_neg (by omega)]
       show _ = -1; omega
 
-def CWord.ucmp {n : Nat} [NeZero n] (w₁ w₂ : CWord n) : CWord n :=
-  CWord.ofSign n ((w₁.toNat : Int) - w₂.toNat)
+structure TWord (n : Nat) where
+  values   : CWord n
+  poisoned : Taint n
 
-theorem CWord.toInt_ucmp
-  {n : Nat} [NeZero n] (w₁ w₂ : CWord n)
+def TWord.ripple {n : Nat}
+  (op : CWord n → CWord n → CWord n × CWord n)
+  (w₁ w₂ : TWord n)
+: TWord n × TWord n :=
+  let result := op w₁.values w₂.values
+  let taint := Taint.ripple w₁.poisoned w₂.poisoned
+  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
+
+theorem TWord.ripple_clean
+  {n : Nat}
+  (op : CWord n → CWord n → CWord n × CWord n)
+  {w₁ w₂ : TWord n}
+  (hClean₁ : w₁.poisoned.isClean)
+  (hClean₂ : w₂.poisoned.isClean)
 :
-  (CWord.ucmp w₁ w₂).toInt = ((w₁.toNat : Int) - w₂.toNat).sign
-:=
-  CWord.toInt_ofSign n _
+  (TWord.ripple op w₁ w₂).1.poisoned.isClean ∧
+  (TWord.ripple op w₁ w₂).2.poisoned.isClean
+:= by
+  have hSum := (Taint.ripple_isClean _ _).mpr ⟨hClean₁, hClean₂⟩
+  exact ⟨hSum, by simp only [TWord.ripple, hSum]; simp [Taint.isClean]⟩
 
 def TWord.isTrumped {n : Nat} (w₁ w₂ : TWord n) : Bool :=
   decide (∀ i : Fin n, w₁.poisoned[i] ∨ w₂.poisoned[i] →
@@ -473,11 +338,148 @@ theorem TWord.trump_clean
   simp [Taint.isClean] at hClean₁ hClean₂
   simp [TWord.trump, TWord.isTrumped, Taint.isClean, hClean₁, hClean₂]
 
-def TWord.ucmp {n : Nat} [NeZero n] (w₁ w₂ : TWord n) : TWord n :=
-  TWord.trump CWord.ucmp w₁ w₂
+def CWord.uadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  let total := w₁.toNat + w₂.toNat
+  if hFits : total < 256 ^ n
+    then (CWord.ofNat n total hFits, CWord.ofNat n 0 (by omega))
+    else (CWord.ofNat n (total - 256 ^ n) (by omega), CWord.ofNat n 1 (by omega))
+
+def CWord.iadd {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  have hRange := CWord.signed_range n
+  have hMin₁ := w₁.minInt_le_toInt
+  have hMax₁ := w₁.toInt_le_maxInt
+  have hMin₂ := w₂.minInt_le_toInt
+  have hMax₂ := w₂.toInt_le_maxInt
+  let total := w₁.toInt + w₂.toInt
+  if hBelow : total < CWord.minInt n then
+    (CWord.ofInt n (total + (256 ^ n : Nat)) (by omega) (by omega),
+     CWord.ofInt n (-1) (by omega) (by omega))
+  else if hAbove : CWord.maxInt n < total then
+    (CWord.ofInt n (total - (256 ^ n : Nat)) (by omega) (by omega),
+     CWord.ofInt n 1 (by omega) (by omega))
+  else
+    (CWord.ofInt n total (by omega) (by omega),
+     CWord.ofInt n 0 (by omega) (by omega))
+
+def CWord.usub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  if hFits : w₂.toNat ≤ w₁.toNat then
+    (CWord.ofNat n (w₁.toNat - w₂.toNat) (by omega),
+     CWord.ofInt n 0 (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
+  else
+    (CWord.ofNat n (w₁.toNat + 256 ^ n - w₂.toNat) (by omega),
+     CWord.ofInt n (-1) (by unfold CWord.minInt; omega) (by unfold CWord.maxInt; omega))
+
+def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  have hSize : 256 ^ n = 1 ∨ 256 ≤ 256 ^ n := by
+    cases n with
+    | zero => exact .inl rfl
+    | succ n =>
+      have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
+      exact .inr (by rw [Nat.pow_succ]; omega)
+  have hRange := CWord.signed_range n
+  have hMin₁ := w₁.minInt_le_toInt
+  have hMax₁ := w₁.toInt_le_maxInt
+  have hMin₂ := w₂.minInt_le_toInt
+  have hMax₂ := w₂.toInt_le_maxInt
+  let total := w₁.toInt - w₂.toInt
+  if hBelow : total < CWord.minInt n then
+    (CWord.ofInt n (total + (256 ^ n : Nat))
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
+     CWord.ofInt n (-1)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
+  else if hAbove : CWord.maxInt n < total then
+    (CWord.ofInt n (total - (256 ^ n : Nat))
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega),
+     CWord.ofInt n 1
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega)
+       (by simp only [CWord.minInt, CWord.maxInt] at *; omega))
+  else
+    (CWord.ofInt n total (by omega) (by omega),
+     CWord.ofInt n 0 (by omega) (by omega))
+
+def CWord.ucmp {n : Nat} [NeZero n] (w₁ w₂ : CWord n) : CWord n :=
+  CWord.ofSign n ((w₁.toNat : Int) - w₂.toNat)
 
 def CWord.icmp {n : Nat} [NeZero n] (w₁ w₂ : CWord n) : CWord n :=
   CWord.ofSign n (w₁.toInt - w₂.toInt)
+
+def TWord.uadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  TWord.ripple CWord.uadd w₁ w₂
+
+def TWord.iadd {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  TWord.ripple CWord.iadd w₁ w₂
+
+def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  TWord.ripple CWord.usub w₁ w₂
+
+def TWord.isub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  TWord.ripple CWord.isub w₁ w₂
+
+def TWord.ucmp {n : Nat} [NeZero n] (w₁ w₂ : TWord n) : TWord n :=
+  TWord.trump CWord.ucmp w₁ w₂
+
+def TWord.icmp {n : Nat} [NeZero n] (w₁ w₂ : TWord n) : TWord n :=
+  TWord.trump CWord.icmp w₁ w₂
+
+theorem CWord.toNat_uadd
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  w₁.toNat + w₂.toNat =
+    (CWord.uadd w₁ w₂).1.toNat
+    + 256 ^ n * (CWord.uadd w₁ w₂).2.toNat
+:= by
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  simp only [CWord.uadd]
+  split <;> simp only [CWord.toNat_ofNat] <;> omega
+
+theorem CWord.toInt_iadd
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  w₁.toInt + w₂.toInt =
+    (CWord.iadd w₁ w₂).1.toInt
+    + (256 ^ n : Nat) * (CWord.iadd w₁ w₂).2.toInt
+:= by
+  simp only [CWord.iadd]
+  split <;> try split
+  all_goals simp only [CWord.toInt_ofInt] <;> omega
+
+theorem CWord.toNat_usub
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  (w₁.toNat : Int) - w₂.toNat =
+    (CWord.usub w₁ w₂).1.toNat
+    + (256 ^ n : Nat) * (CWord.usub w₁ w₂).2.toInt
+:= by
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  simp only [CWord.usub]
+  split <;> simp only [CWord.toNat_ofNat, CWord.toInt_ofInt] <;> omega
+
+theorem CWord.toInt_isub
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  w₁.toInt - w₂.toInt =
+    (CWord.isub w₁ w₂).1.toInt
+    + (256 ^ n : Nat) * (CWord.isub w₁ w₂).2.toInt
+:= by
+  simp only [CWord.isub]
+  split <;> try split
+  all_goals simp only [CWord.toInt_ofInt] <;> omega
+
+theorem CWord.toInt_ucmp
+  {n : Nat} [NeZero n] (w₁ w₂ : CWord n)
+:
+  (CWord.ucmp w₁ w₂).toInt = ((w₁.toNat : Int) - w₂.toNat).sign
+:=
+  CWord.toInt_ofSign n _
 
 theorem CWord.toInt_icmp
   {n : Nat} [NeZero n] (w₁ w₂ : CWord n)
@@ -485,8 +487,5 @@ theorem CWord.toInt_icmp
   (CWord.icmp w₁ w₂).toInt = (w₁.toInt - w₂.toInt).sign
 :=
   CWord.toInt_ofSign n _
-
-def TWord.icmp {n : Nat} [NeZero n] (w₁ w₂ : TWord n) : TWord n :=
-  TWord.trump CWord.icmp w₁ w₂
 
 end Monda
