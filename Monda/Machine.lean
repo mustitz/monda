@@ -2110,6 +2110,35 @@ def readWrittenCells (frame stmt : Expr) (fact : Lean.Term) : TacticM (List Writ
 
 
 open Lean Meta Elab Tactic in
+def buildKnown
+  (frame inventory : Expr) (cells : List WrittenCell) (fact : Lean.Term)
+: TacticM Lean.Term := do
+  let types ← readEntries (← mkAppM ``Frame.vars #[frame])
+  let current ← readEntries (← mkAppM ``Vector.toList #[inventory])
+  let mut entries ← current.toArray.mapM fun entry => Term.exprToSyntax entry
+  let mut facts := fact
+  let mut binders : Array Ident := #[]
+  for cell in cells.reverse do
+    unless cell.mentioned do
+      entries := entries.set! cell.slot (← `(none))
+      continue
+    let (register, number, _) ← factIdents cell.name "cell"
+    let_expr Ty.mk width facet := types[cell.slot]!
+      | throwError "step_if: cannot read the type of %{register}"
+    let width ← Term.exprToSyntax width
+    let holds ← match (← whnf facet).constName? with
+      | some ``Facet.unsigned => `(Register.HoldsNat $register (.unsigned $width) $number)
+      | some ``Facet.signed => `(Register.HoldsInt $register (.signed $width) $number)
+      | _ => throwError "step_if: %{register} holds no number"
+    entries := entries.set! cell.slot (← `(some $register))
+    binders := #[register, number] ++ binders
+    facts ← `($holds ∧ $facts)
+  let frame ← Term.exprToSyntax frame
+  let body ← `(known = (#v[$entries,*] : Inventory $frame) ∧ $facts)
+  let body ← binders.foldrM (init := body) fun binder body => `(∃ $binder:ident, $body)
+  `(fun known => $body)
+
+open Lean Meta Elab Tactic in
 elab "step_if" : tactic => withMainContext do
   let nextIf ← readNextIf
   let_expr List.nil _ := (← whnf nextIf.rest)
