@@ -1997,16 +1997,19 @@ elab "step_if" : tactic => withMainContext do
     | throwError "step_if: there is code after #if"
   let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
     | throwError "step_if: no inventory in the goal"
-  let register ← whnf (← mkAppM ``Vector.get #[describes.getArg! 1, slot])
-  if register.isAppOf ``Option.none then
-    let cell ← readCellText post slot
-    throwError "step_if: {cell} is unknown"
+  let cell ← readCellText post slot
+  let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[describes.getArg! 1, slot]))
+    | throwError "step_if: {cell} is unknown"
+  let condition ← Term.exprToSyntax condition
+  try
+    Tactic.withoutRecover $ evalTactic (← `(tactic| first
+      | have hNumber := Register.HoldsInt.toInt_eq (reg := $condition) (by assumption)
+      | have hNumber := Register.HoldsNat.toInt_eq (reg := $condition) (by assumption)))
+  catch _ =>
+    throwError "step_if: no known number in {cell}"
   evalTactic (← `(tactic| (
-    refine Body.triple_ite_inventory _ rfl
-      (by first
-        | exact Register.HoldsInt.toInt_eq (by assumption)
-        | exact Register.HoldsNat.toInt_eq (by assumption))
+    refine Body.triple_ite_inventory _ rfl hNumber
       (fun hCondition => ?_) (fun hCondition => ?_)
-    <;> simp only [Relation.Accepts] at hCondition)))
+    <;> (clear hNumber; simp only [Relation.Accepts] at hCondition))))
 
 end Monda
