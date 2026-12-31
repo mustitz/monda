@@ -1483,6 +1483,17 @@ def relationTerm : Lean.TSyntax `relation → Lean.MacroM (Lean.TSyntax `term)
   | _              => Lean.Macro.throwUnsupported
 
 
+syntax "#if " cell relation num " then " term " else " term : term
+
+macro_rules
+  | `(#if $cell:cell $relation:relation $number:num then $thenBody else $elseBody) => do
+    if number.getNat ≠ 0 then
+      Lean.Macro.throwErrorAt number "condition can only compare with 0"
+    let slot ← cellSlot cell
+    let relation ← relationTerm relation
+    `(Stmt.ite $slot (by decide) $relation $thenBody $elseBody)
+
+
 open Lean Elab Term in
 partial def resolveCellNames (legend : Array $ Option String) : Syntax → TermElabM Syntax
   | .node info kind args => do
