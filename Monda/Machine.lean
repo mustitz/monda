@@ -2059,8 +2059,11 @@ elab "step_next" : tactic => withMainContext do
   | _ => throwError "step_next: no rule for {instr}"
 
 structure NextIf where
-  rest    : Lean.Expr
-  hNumber : Lean.Term
+  frame     : Lean.Expr
+  stmt      : Lean.Expr
+  inventory : Lean.Expr
+  rest      : Lean.Expr
+  hNumber   : Lean.Term
 
 
 open Lean Meta Elab Tactic in
@@ -2073,8 +2076,9 @@ def readNextIf : TacticM NextIf := do
     | throwError "step_if: the next statement is not #if"
   let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
     | throwError "step_if: no inventory in the goal"
+  let inventory := describes.getArg! 1
   let cell ← readCellText frame slot
-  let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[describes.getArg! 1, slot]))
+  let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[inventory, slot]))
     | throwError "step_if: {cell} is unknown"
   let condition ← Term.exprToSyntax condition
   let findNumber (toIntEq : Name) : TacticM Expr := do
@@ -2082,7 +2086,7 @@ def readNextIf : TacticM NextIf := do
   let hNumber ← findNumber ``Register.HoldsInt.toInt_eq
     <|> findNumber ``Register.HoldsNat.toInt_eq
     <|> throwError "step_if: no known number in {cell}"
-  return { rest, hNumber := ← Term.exprToSyntax hNumber }
+  return { frame, stmt, inventory, rest, hNumber := ← Term.exprToSyntax hNumber }
 
 
 structure WrittenCell where
@@ -2142,11 +2146,35 @@ open Lean Meta Elab Tactic in
 elab "step_if" : tactic => withMainContext do
   let nextIf ← readNextIf
   let_expr List.nil _ := (← whnf nextIf.rest)
-    | throwError "step_if: there is code after #if"
+    | throwError "step_if: there is code after #if, use step_if with"
   let hNumber := nextIf.hNumber
   evalTactic (← `(tactic| (
     refine Body.triple_ite_inventory _ rfl $hNumber
       (fun hCondition => ?_) (fun hCondition => ?_)
     <;> simp only [Relation.Accepts] at hCondition)))
+
+open Lean Meta Elab Tactic in
+elab "step_if" " with " fact:term : tactic => focus <| withMainContext do
+  let nextIf ← readNextIf
+  let cells ← readWrittenCells nextIf.frame nextIf.stmt fact
+  let known ← buildKnown nextIf.frame nextIf.inventory cells fact
+  let hNumber := nextIf.hNumber
+  let mut binders : Array (TSyntax `rcasesPat) := #[]
+  let mut holds : Array (TSyntax `rcasesPat) := #[]
+  for cell in cells do
+    if cell.mentioned then
+      let (register, number, hHolds) ← factIdents cell.name "cell"
+      binders := (binders.push (← `(rcasesPat| $register:ident))).push (← `(rcasesPat| $number:ident))
+      holds := holds.push (← `(rcasesPat| $hHolds:ident))
+  let patterns := binders.push (← `(rcasesPat| hInventory)) ++ holds.push (← `(rcasesPat| hKnown))
+  evalTactic (← `(tactic| (
+    refine Body.triple_ite_rest_inventory _ $known rfl $hNumber
+      (fun hCondition => ?_) (fun hCondition => ?_) ?_
+    all_goals try simp only [Relation.Accepts] at hCondition
+    rotate_left 2
+    rintro _ ⟨$[$patterns],*⟩
+    subst hInventory
+    compute_inventory
+    rotate_right 2)))
 
 end Monda
