@@ -1487,15 +1487,8 @@ theorem Register.isub_holds
   (hHolds₁ : r₁.HoldsInt (.signed w) a)
   (hHolds₂ : r₂.HoldsInt (.signed w) b)
 :
-  let result := Register.isub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
-  ∃ difference overflow,
-    result[0].HoldsInt (.signed w) difference
-    ∧ result[1].HoldsInt .i8 overflow
-    ∧ a - b = difference + (256 ^ w.size : Nat) * overflow
-    ∧ CWord.minInt w.size ≤ difference
-    ∧ difference ≤ CWord.maxInt w.size
-    ∧ -1 ≤ overflow
-    ∧ overflow ≤ 1
+  Register.SpillsInt w (a - b)
+    (Register.isub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty)
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
   obtain ⟨ty₂, word₂⟩ := r₂
@@ -1507,7 +1500,7 @@ theorem Register.isub_holds
   subst hValue₂
   have hClean := TWord.ripple_clean CWord.isub hClean₁ hClean₂
   have hOverflow := CWord.isub_overflow_range word₁.values word₂.values
-  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_isub _ _,
+  exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_isub _ _,
     CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _, hOverflow.1, hOverflow.2⟩
 
 
@@ -1599,53 +1592,6 @@ theorem Body.triple_binary_inventory
   subst hEq₁
   subst hEq₂
   exact hRun regs hTypes st oracle hTy₁ hTy₂
-
-theorem Body.triple_isub_inventory
-  (e : Endian)
-  {frame : Frame}
-  {Q : Frame.Assert frame}
-  {rest : Body frame}
-  {inventory : Inventory frame}
-  {stmt : Stmt frame}
-  {w : Width}
-  {first second difference overflow : Slot frame}
-  {a b : Register}
-  {a' b' : Int}
-  (hIsub : stmt.val = ⟨.isub, w, [first, second], [difference, overflow]⟩)
-  (ha : inventory[first] = some a)
-  (hb : inventory[second] = some b)
-  (ha' : a.HoldsInt (.signed w) a')
-  (hb' : b.HoldsInt (.signed w) b')
-  (hRest : ∀ (differenceRegister overflowRegister : Register) (difference' overflow' : Int),
-    differenceRegister.HoldsInt (.signed w) difference' →
-    overflowRegister.HoldsInt .i8 overflow' →
-    a' - b' = difference' + (256 ^ w.size : Nat) * overflow' →
-    CWord.minInt w.size ≤ difference' →
-    difference' ≤ CWord.maxInt w.size →
-    -1 ≤ overflow' →
-    overflow' ≤ 1 →
-    let updated := Frame.scatter inventory [difference, overflow]
-      #v[some differenceRegister, some overflowRegister]
-    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
-:
-  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
-:= by
-  obtain ⟨raw, hwf⟩ := stmt
-  subst hIsub
-  obtain ⟨difference', overflow', hDifference, hOverflow, hRel, hMin, hMax, hOverflowMin, hOverflowMax⟩ :=
-    Register.isub_holds ha' hb'
-  refine Body.triple_pure_inventory e [difference, overflow]
-    (Register.isub w a b ha'.same_ty hb'.same_ty)
-    ?_ (by
-      simp only [Register.isub, Register.apply]
-      simpa using
-        hRest _ _ difference' overflow' hDifference hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
-  intro regs hTypes st oracle hDescribes
-  have hEq₁ : regs[first] = a := hDescribes first a ha
-  have hEq₂ : regs[second] = b := hDescribes second b hb
-  subst hEq₁
-  subst hEq₂
-  exact rfl
 
 theorem plan_copy
   (e : Endian) {frame : Frame}
@@ -1783,8 +1729,12 @@ elab "step_next" : tactic => withMainContext do
     let (difference, difference', hDifference) ← factIdents cellNames[0]! "difference"
     let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
     evalTactic (← `(tactic| (
-      refine Body.triple_isub_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
-      intro $difference $overflow $difference' $overflow' $hDifference $hOverflow hRel hMin hMax hOverflowMin hOverflowMax
+      refine Body.triple_binary_inventory _ rfl rfl (Register.isub _) (Register.SpillsInt _ _)
+        rfl rfl _ _ ?_ (Register.isub_holds (by assumption) (by assumption)) ?_
+      · intros; exact rfl
+      rintro _ ⟨$difference, $overflow, $difference', $overflow', hResults, $hDifference, $hOverflow, hRel, hMin, hMax,
+        hOverflowMin, hOverflowMax⟩
+      subst hResults
       simp [Width.size] at hRel
       simp [Width.size, CWord.minInt] at hMin
       simp [Width.size, CWord.maxInt] at hMax
