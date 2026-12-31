@@ -1,4 +1,3 @@
-import Lean
 import Monda.Word
 
 /-!
@@ -1482,93 +1481,6 @@ theorem Fn.total_of_triple_ahalts
   intro args hArgTypes st oracle hP
   obtain ⟨rets, st', oracle', hrun⟩ := hAHalts args hArgTypes st oracle hP
   exact ⟨rets, st', oracle', hrun, hTriple args hArgTypes st oracle hP rets st' oracle' hrun⟩
-
-
-declare_syntax_cat cell
-
-syntax "%" num   : cell
-syntax (name := cellName) "%" ident : cell
-
-syntax "#inst " sepBy(cell, ", ") " := " ident term:max (cell)* : term
-
-def cellSlot : Lean.TSyntax `cell → Lean.MacroM (Lean.TSyntax `term)
-  | `(cell| % $slot:num)   => `(⟨$slot, by decide⟩)
-  | `(cell| % $name:ident) => Lean.Macro.throwErrorAt name "cell names are only allowed inside #fn"
-  | _                      => Lean.Macro.throwUnsupported
-
-
-macro_rules
-  | `(#inst $[$outs:cell],* := $i:ident $p $[$inps:cell]*) => do
-    let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
-    let outs ← outs.mapM cellSlot
-    let inps ← inps.mapM cellSlot
-    `(Stmt.op ⟨⟨$instr, $p, [$inps,*], [$outs,*]⟩, by decide⟩)
-
-
-declare_syntax_cat relation
-
-syntax "=" : relation
-syntax "<" : relation
-syntax ">" : relation
-syntax "≤" : relation
-syntax "≥" : relation
-
-
-def relationTerm : Lean.TSyntax `relation → Lean.MacroM (Lean.TSyntax `term)
-  | `(relation| =) => `(Relation.eq)
-  | `(relation| <) => `(Relation.lt)
-  | `(relation| >) => `(Relation.gt)
-  | `(relation| ≤) => `(Relation.le)
-  | `(relation| ≥) => `(Relation.ge)
-  | _              => Lean.Macro.throwUnsupported
-
-
-syntax "#if " cell relation num " then " term " else " term : term
-
-macro_rules
-  | `(#if $cell:cell $relation:relation $number:num then $thenBody else $elseBody) => do
-    if number.getNat ≠ 0 then
-      Lean.Macro.throwErrorAt number "condition can only compare with 0"
-    let slot ← cellSlot cell
-    let relation ← relationTerm relation
-    `(Stmt.ite $slot (by decide) $relation $thenBody $elseBody)
-
-
-open Lean Elab Term in
-partial def resolveCellNames (legend : Array $ Option String) : Syntax → TermElabM Syntax
-  | .node info kind args => do
-    if kind == ``cellName then
-      let name := args[1]!
-      let slot ← match legend.findIdx? (· == some name.getId.eraseMacroScopes.toString) with
-        | some slot => pure slot
-        | none =>
-          logErrorAt name m!"unknown cell name {name.getId}"
-          pure 0
-      let literal := Syntax.mkNumLit (toString slot)
-      return (← `(cell| % $literal:num)).raw
-    else
-      return .node info kind (← args.mapM (resolveCellNames legend))
-  | other => return other
-
-open Lean Elab Term in
-def readLegendEntry : TSyntax `term → TermElabM (Option String)
-  | `($text:str) => return some text.getString
-  | `(none)      => return none
-  | entry        => throwErrorAt entry "legend entry must be a string or none"
-
-syntax "#fn " &"frame" " := " term:max &"legend" " := " "#v[" term,* "]" &"body" " := " term:max : term
-
-open Lean Elab Term in
-elab_rules : term
-  | `(#fn frame := $frame legend := #v[$entries,*] body := $body) => do
-    let mut legend : Array (Option String) := #[]
-    for entry in entries.getElems do
-      let name ← readLegendEntry entry
-      if name.isSome && legend.contains name then
-        logErrorAt entry m!"duplicate name in legend"
-      legend := legend.push name
-    let body : TSyntax `term := ⟨← resolveCellNames legend body⟩
-    elabTerm (← `(({ frame := $frame, legend := #v[$entries,*], body := $body } : Fn))) none
 
 
 def Register.SpillsNat (w : Width) (total : Int) (results : Vector Register 2) : Prop :=
