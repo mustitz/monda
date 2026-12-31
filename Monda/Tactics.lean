@@ -187,13 +187,13 @@ def factIdents (cellName : Option String) (fallback : String)
 
 open Lean Meta in
 def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
-  let_expr Body.Triple _ frame _ body _ := (← whnfCore goal)
+  let_expr Body.Triple _ frame _ _ body _ := (← whnfCore goal)
     | throwError "step_next: the goal is not a body triple"
   let_expr Fn.frame function := frame
     | throwError "step_next: no function in the goal"
-  let_expr Body.cons _ stmt _ := (← whnf body)
+  let_expr Body.cons _ _ stmt _ := (← whnf body)
     | throwError "step_next: no instructions left, use step_finalize"
-  let_expr Stmt.op _ op := (← whnf stmt)
+  let_expr Stmt.op _ _ op := (← whnf stmt)
     | throwError "step_next: the next statement is not an instruction"
   let some instr := (← whnf (mkApp2 (mkConst ``Op.instr) frame op)).constName?
     | throwError "step_next: cannot read the instruction"
@@ -268,11 +268,11 @@ structure NextIf where
 
 open Lean Meta Elab Tactic in
 def readNextIf : TacticM NextIf := do
-  let_expr Body.Triple _ frame pre body _ := (← whnfCore (← getMainTarget))
+  let_expr Body.Triple _ frame _ pre body _ := (← whnfCore (← getMainTarget))
     | throwError "step_if: the goal is not a body triple"
-  let_expr Body.cons _ stmt rest := (← whnf body)
+  let_expr Body.cons _ _ stmt rest := (← whnf body)
     | throwError "step_if: no instructions left, use step_finalize"
-  let_expr Stmt.ite _ slot _ _ _ _ := (← whnf stmt)
+  let_expr Stmt.ite _ _ slot _ _ _ _ := (← whnf stmt)
     | throwError "step_if: the next statement is not #if"
   let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
     | throwError "step_if: no inventory in the goal"
@@ -352,7 +352,7 @@ def buildKnown
 open Lean Meta Elab Tactic in
 elab "step_if" : tactic => withMainContext do
   let nextIf ← readNextIf
-  let_expr Body.nil _ := (← whnf nextIf.rest)
+  let_expr Body.nil _ _ := (← whnf nextIf.rest)
     | throwError "step_if: there is code after #if, use step_if with"
   let hNumber := nextIf.hNumber
   evalTactic (← `(tactic| (

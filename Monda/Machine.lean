@@ -1054,15 +1054,15 @@ instance (relation : Relation) (number : Int) : Decidable (relation.Accepts numb
 
 mutual
 
-inductive Stmt (frame : Frame) where
-  | op (op : Op frame)
-  | ite (slot : Slot frame) (hNumeric : frame.vars[slot].f ≠ .raw)
-      (relation : Relation) (thenBody elseBody : Body frame)
+inductive Stmt (frame : Frame) : Nat → Type where
+  | op {depth : Nat} (op : Op frame) : Stmt frame depth
+  | ite {depth : Nat} (slot : Slot frame) (hNumeric : frame.vars[slot].f ≠ .raw)
+      (relation : Relation) (thenBody elseBody : Body frame depth) : Stmt frame depth
 
 
-inductive Body (frame : Frame) where
-  | nil
-  | cons (stmt : Stmt frame) (rest : Body frame)
+inductive Body (frame : Frame) : Nat → Type where
+  | nil {depth : Nat} : Body frame depth
+  | cons {depth : Nat} (stmt : Stmt frame depth) (rest : Body frame depth) : Body frame depth
 
 end
 
@@ -1075,7 +1075,7 @@ local notation "[" stmt "]" => Body.cons stmt Body.nil
 mutual
 
 def Stmt.plan
-  (e : Endian) {frame : Frame} (stmt : Stmt frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (stmt : Stmt frame depth)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } :=
@@ -1090,8 +1090,8 @@ termination_by structural stmt
 
 
 def plan
-  (e : Endian) {frame : Frame}
-  (body : Body frame)
+  (e : Endian) {frame : Frame} {depth : Nat}
+  (body : Body frame depth)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } :=
@@ -1107,14 +1107,14 @@ end
 
 mutual
 
-def Stmt.outs {frame : Frame} (stmt : Stmt frame) : List (Slot frame) :=
+def Stmt.outs {frame : Frame} {depth : Nat} (stmt : Stmt frame depth) : List (Slot frame) :=
   match stmt with
   | .op operation => operation.outs
   | .ite _ _ _ thenBody elseBody => Body.outs thenBody ++ Body.outs elseBody
 termination_by structural stmt
 
 
-def Body.outs {frame : Frame} (body : Body frame) : List (Slot frame) :=
+def Body.outs {frame : Frame} {depth : Nat} (body : Body frame depth) : List (Slot frame) :=
   match body with
   | [] => []
   | stmt :: rest => stmt.outs ++ Body.outs rest
@@ -1124,33 +1124,33 @@ end
 
 
 def Body.Triple
-  (e : Endian) {frame : Frame}
-  (P : Frame.Assert frame) (body : Body frame) (Q : Frame.Assert frame)
+  (e : Endian) {frame : Frame} {depth : Nat}
+  (P : Frame.Assert frame) (body : Body frame depth) (Q : Frame.Assert frame)
 : Prop :=
   ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
     (∀ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle') → Q regs'.val st')
 
 
 def Body.AHalts
-  (e : Endian) {frame : Frame}
-  (P : Frame.Assert frame) (body : Body frame)
+  (e : Endian) {frame : Frame} {depth : Nat}
+  (P : Frame.Assert frame) (body : Body frame depth)
 : Prop :=
   ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
     ∃ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle')
 
 
 theorem Body.ahalts_nil
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame)
 :
-  Body.AHalts e P []
+  Body.AHalts (depth := depth) e P []
 := by
   intro regs hTypes st oracle hP
   exact ⟨⟨regs, hTypes⟩, st, oracle, rfl⟩
 
 
 theorem Body.ahalts_cons
-  (e : Endian) {frame : Frame} (P R : Frame.Assert frame)
-  (stmt : Stmt frame) (body : Body frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P R : Frame.Assert frame)
+  (stmt : Stmt frame depth) (body : Body frame depth)
 :
   Body.AHalts e P [stmt] →
   Body.Triple e P [stmt] R →
@@ -1179,8 +1179,8 @@ theorem Body.ahalts_cons
 
 
 theorem Body.ahalts_conseq
-  (e : Endian) {frame : Frame} (P P' : Frame.Assert frame)
-  (body : Body frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P P' : Frame.Assert frame)
+  (body : Body frame depth)
 :
   (∀ regs st, P regs st → P' regs st) →
   Body.AHalts e P' body →
@@ -1191,10 +1191,10 @@ theorem Body.ahalts_conseq
 
 
 theorem Body.triple_nil
-  (e : Endian) {frame : Frame} (P Q : Frame.Assert frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P Q : Frame.Assert frame)
 :
   (∀ regs st, P regs st → Q regs st) →
-  Body.Triple e P [] Q
+  Body.Triple (depth := depth) e P [] Q
 := by
   intro hPQ regs hTypes st oracle hP regs' st' oracle' hrun
   simp [plan, VM.run] at hrun
@@ -1202,8 +1202,8 @@ theorem Body.triple_nil
   exact hPQ regs st hP
 
 theorem Body.triple_cons
-  (e : Endian) {frame : Frame} (P R Q : Frame.Assert frame)
-  (stmt : Stmt frame) (body : Body frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P R Q : Frame.Assert frame)
+  (stmt : Stmt frame depth) (body : Body frame depth)
 :
   Body.Triple e P [stmt] R →
   Body.Triple e R body Q →
@@ -1226,8 +1226,8 @@ theorem Body.triple_cons
     simp at hrun
 
 theorem Body.triple_conseq
-  (e : Endian) {frame : Frame} (P P' Q Q' : Frame.Assert frame)
-  (body : Body frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P P' Q Q' : Frame.Assert frame)
+  (body : Body frame depth)
 :
   (∀ regs st, P regs st → P' regs st) →
   Body.Triple e P' body Q' →
@@ -1241,9 +1241,10 @@ theorem Body.triple_conseq
 theorem Body.triple_unwritten
   (e : Endian)
   {frame : Frame}
+  {depth : Nat}
   {slot : Slot frame}
   {reg : Register}
-  (body : Body frame)
+  (body : Body frame depth)
   (hUnwritten : slot ∉ Body.outs body)
 :
   Body.Triple e (fun regs _ => regs[slot] = reg) body (fun regs _ => regs[slot] = reg)
@@ -1267,7 +1268,7 @@ theorem Body.triple_unwritten
 structure Fn where
   frame  : Frame
   legend : Vector (Option String) frame.vars.length
-  body   : Body frame
+  body   : Body frame 0
 
 def Fn.outputNames (f : Fn) (op : Op f.frame) : List (Option String) :=
   op.outs.map fun slot => f.legend[slot]
@@ -1438,13 +1439,13 @@ def Inventory.leave
   inventory[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
 
 theorem Body.triple_nil_inventory
-  (e : Endian) (f : Fn)
+  (e : Endian) (f : Fn) {depth : Nat}
   (Q : Vector Register f.frame.rets.length → State → Prop)
   {inventory : Inventory f.frame}
   (hPost : ∀ (rets : Vector Register f.frame.rets.length) st,
     Q (Vector.ofFn fun i => (Inventory.leave f inventory i).getD rets[i]) st)
 :
-  Body.Triple e
+  Body.Triple (depth := depth) e
     (fun regs _ => inventory.Describes regs)
     []
     (fun regs st => Q (Vector.ofFn $ Fn.leave f regs) st)
@@ -1469,11 +1470,12 @@ theorem Body.triple_nil_inventory
 theorem Body.triple_nil_known
   (e : Endian)
   {frame : Frame}
+  {depth : Nat}
   {inventory : Inventory frame}
   {Known : Inventory frame → Prop}
   (hKnown : Known inventory)
 :
-  Body.Triple e
+  Body.Triple (depth := depth) e
     (fun regs _ => inventory.Describes regs)
     []
     (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs)
@@ -1651,16 +1653,16 @@ theorem Register.icarry_holds
 
 
 theorem Body.ahalts_pure
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame) (op : Op frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (op : Op frame)
   (hPure : ∀ inps hInpTypes, ∃ outs,
     Instruction.plan e op.instr op.params op.property.valid_params inps hInpTypes = pure outs)
 :
-  Body.AHalts e P [.op op]
+  Body.AHalts (depth := depth) e P [.op op]
 := by
   intro regs hTypes st oracle hP
   obtain ⟨outs, hOuts⟩ := hPure _ (op.inps_fit regs hTypes)
   have hOutsFit := op.outs_fit outs.val outs.property
-  have hRun : (plan e [.op op] regs hTypes).run st oracle
+  have hRun : (plan (depth := depth) e [.op op] regs hTypes).run st oracle
       = (.ok ⟨Frame.scatter regs op.outs (outs.val.cast op.outs_length),
           Frame.scatter_sameTypes regs op.outs (outs.val.cast op.outs_length) hTypes hOutsFit⟩,
           st, oracle) := by
@@ -1671,14 +1673,15 @@ theorem Body.ahalts_pure
 theorem Body.triple_pure_inventory
   (e : Endian)
   {frame : Frame}
+  {depth : Nat}
   {Q : Frame.Assert frame}
-  {rest : Body frame}
+  {rest : Body frame depth}
   {inventory : Inventory frame}
   {op : Op frame}
   (outs : List (Slot frame))
   (results : Vector Register outs.length)
   (hRun : ∀ regs hTypes st oracle, inventory.Describes regs →
-    ∃ hTypes', (plan e [.op op] regs hTypes).run st oracle
+    ∃ hTypes', (plan (depth := depth) e [.op op] regs hTypes).run st oracle
       = (.ok ⟨Frame.scatter regs outs results, hTypes'⟩, st, oracle))
   (hRest :
     let updated := Frame.scatter inventory outs (results.map some)
@@ -1701,8 +1704,9 @@ theorem Body.triple_pure_inventory
 theorem Body.triple_binary_inventory
   (e : Endian)
   {frame : Frame}
+  {depth : Nat}
   {Q : Frame.Assert frame}
-  {rest : Body frame}
+  {rest : Body frame depth}
   {inventory : Inventory frame}
   {op : Op frame}
   {first second : Slot frame}
@@ -1719,7 +1723,7 @@ theorem Body.triple_binary_inventory
   (hTy₂ : b.ty = secondTy)
   (hRun : ∀ regs hTypes st oracle
     (hFirst : regs[first].ty = firstTy) (hSecond : regs[second].ty = secondTy),
-    ∃ hTypes', (plan e [.op op] regs hTypes).run st oracle
+    ∃ hTypes', (plan (depth := depth) e [.op op] regs hTypes).run st oracle
       = (.ok ⟨Frame.scatter regs outs (apply regs[first] regs[second] hFirst hSecond), hTypes'⟩, st, oracle))
   (hFacts : Facts (apply a b hTy₁ hTy₂))
   (hRest : ∀ results, Facts results →
@@ -1744,14 +1748,14 @@ theorem Body.triple_binary_inventory
   exact hRun regs hTypes st oracle hTy₁ hTy₂
 
 theorem plan_copy
-  (e : Endian) {frame : Frame}
+  (e : Endian) {frame : Frame} {depth : Nat}
   (t : Ty) (source target : Slot frame)
   (hwf : (⟨.copy, t, [source], [target]⟩ : Op.Raw frame).WF)
   (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
   (st : State) (oracle : Oracle)
 :
   ∃ hTypes' : SameTypes frame.vars (Frame.scatter regs [target] #v[regs[source]]),
-    (plan e [.op ⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
+    (plan (depth := depth) e [.op ⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
       = (.ok ⟨Frame.scatter regs [target] #v[regs[source]], hTypes'⟩, st, oracle)
 := ⟨_, rfl⟩
 
@@ -1781,8 +1785,9 @@ theorem Inventory.describes_copy
 theorem Body.triple_copy_inventory
   (e : Endian)
   {frame : Frame}
+  {depth : Nat}
   {Q : Frame.Assert frame}
-  {rest : Body frame}
+  {rest : Body frame depth}
   {inventory : Inventory frame}
   {op : Op frame}
   {t : Ty}
@@ -1800,7 +1805,7 @@ theorem Body.triple_copy_inventory
     (fun regs' _ => Inventory.Describes (Frame.scatter inventory [target] #v[inventory[source]]) regs')
     Q _ rest ?hPR hRest
   intro regs hTypes st oracle hDescribes regs' st' oracle' hrun
-  obtain ⟨hTypes', hEq⟩ := plan_copy e t source target hwf regs hTypes st oracle
+  obtain ⟨hTypes', hEq⟩ := plan_copy (depth := depth) e t source target hwf regs hTypes st oracle
   rw [hEq] at hrun
   injection hrun with hok _
   injection hok with hregs
@@ -1810,12 +1815,13 @@ theorem Body.triple_copy_inventory
 theorem Body.triple_ite_inventory
   (e : Endian)
   {frame : Frame}
+  {depth : Nat}
   {Q : Frame.Assert frame}
   {inventory : Inventory frame}
   {slot : Slot frame}
   {hNumeric : frame.vars[slot].f ≠ .raw}
   {relation : Relation}
-  {thenBody elseBody : Body frame}
+  {thenBody elseBody : Body frame depth}
   {condition : Register}
   {number : Int}
   (hCondition : inventory[slot] = some condition)
@@ -1840,13 +1846,14 @@ theorem Body.triple_ite_inventory
 theorem Body.triple_ite_rest_inventory
   (e : Endian)
   {frame : Frame}
+  {depth : Nat}
   {Q : Frame.Assert frame}
-  {rest : Body frame}
+  {rest : Body frame depth}
   {inventory : Inventory frame}
   {slot : Slot frame}
   {hNumeric : frame.vars[slot].f ≠ .raw}
   {relation : Relation}
-  {thenBody elseBody : Body frame}
+  {thenBody elseBody : Body frame depth}
   {condition : Register}
   {number : Int}
   (Known : Inventory frame → Prop)
