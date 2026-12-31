@@ -273,6 +273,13 @@ theorem Register.HoldsInt.range
   exact ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩
 
 
+def Register.toInt (reg : Register) (hNumeric : reg.ty.f ≠ .raw) : Int :=
+  match reg.ty.f, hNumeric with
+  | .unsigned, _        => reg.word.values.toNat
+  | .signed,   _        => reg.word.values.toInt
+  | .raw,      hNumeric => absurd rfl hNumeric
+
+
 structure Register.Fits (r : Register) (t : Ty) : Prop where
   same_ty : r.ty = t
 
