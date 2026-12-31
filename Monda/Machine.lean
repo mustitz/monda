@@ -1448,8 +1448,7 @@ def Register.SpillsInt (w : Width) (total : Int) (results : Vector Register 2) :
     ∧ word.HoldsInt (.signed w) word'
     ∧ overflow.HoldsInt .i8 overflow'
     ∧ total = word' + (256 ^ w.size : Nat) * overflow'
-    ∧ CWord.minInt w.size ≤ word'
-    ∧ word' ≤ CWord.maxInt w.size
+    ∧ (CWord.minInt w.size ≤ word' ∧ word' ≤ CWord.maxInt w.size)
     ∧ -1 ≤ overflow'
     ∧ overflow' ≤ 1
 
@@ -1495,7 +1494,7 @@ theorem Register.iadd_holds
   have hClean := TWord.ripple_clean CWord.iadd hClean₁ hClean₂
   have hOverflow := CWord.iadd_overflow_range word₁.values word₂.values
   exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_iadd _ _,
-    CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _, hOverflow.1, hOverflow.2⟩
+    ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩, hOverflow.1, hOverflow.2⟩
 
 
 theorem Register.usub_holds
@@ -1539,7 +1538,7 @@ theorem Register.isub_holds
   have hClean := TWord.ripple_clean CWord.isub hClean₁ hClean₂
   have hOverflow := CWord.isub_overflow_range word₁.values word₂.values
   exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_isub _ _,
-    CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _, hOverflow.1, hOverflow.2⟩
+    ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩, hOverflow.1, hOverflow.2⟩
 
 
 theorem Body.ahalts_pure
@@ -1722,61 +1721,32 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | _ => none)
 
 open Lean Elab Tactic in
+def stepSpill
+  (cellNames : Array (Option String)) (fallback : String)
+  (op holds : Name)
+: TacticM Unit := do
+  let op := mkCIdent op
+  let holds := mkCIdent holds
+  let (word, word', hWord) ← factIdents cellNames[0]! fallback
+  let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
+  evalTactic (← `(tactic| (
+    refine Body.triple_binary_inventory _ rfl rfl ($op _) _
+      rfl rfl _ _ ?_ ($holds (by assumption) (by assumption)) ?_
+    · intros; exact rfl
+    rintro _ ⟨$word, $overflow, $word', $overflow', hResults, $hWord, $hOverflow, hRel, hRange,
+      hOverflowMin, hOverflowMax⟩
+    subst hResults
+    simp [Width.size, CWord.minInt, CWord.maxInt] at hRel hRange
+    compute_inventory)))
+
+open Lean Elab Tactic in
 elab "step_next" : tactic => withMainContext do
   let (instr, cellNames) ← readNextStmt (← getMainTarget)
   match instr with
-  | ``Instruction.uadd =>
-    let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
-    let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
-    evalTactic (← `(tactic| (
-      refine Body.triple_binary_inventory _ rfl rfl (Register.uadd _) (Register.SpillsNat _ _)
-        rfl rfl _ _ ?_ (Register.uadd_holds (by assumption) (by assumption)) ?_
-      · intros; exact rfl
-      rintro _ ⟨$sum, $overflow, $sum', $overflow', hResults, $hSum, $hOverflow, hRel, hBound,
-        hOverflowMin, hOverflowMax⟩
-      subst hResults
-      simp [Width.size] at hRel hBound
-      compute_inventory)))
-  | ``Instruction.iadd =>
-    let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
-    let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
-    evalTactic (← `(tactic| (
-      refine Body.triple_binary_inventory _ rfl rfl (Register.iadd _) (Register.SpillsInt _ _)
-        rfl rfl _ _ ?_ (Register.iadd_holds (by assumption) (by assumption)) ?_
-      · intros; exact rfl
-      rintro _ ⟨$sum, $overflow, $sum', $overflow', hResults, $hSum, $hOverflow, hRel, hMin, hMax,
-        hOverflowMin, hOverflowMax⟩
-      subst hResults
-      simp [Width.size] at hRel
-      simp [Width.size, CWord.minInt] at hMin
-      simp [Width.size, CWord.maxInt] at hMax
-      compute_inventory)))
-  | ``Instruction.usub =>
-    let (difference, difference', hDifference) ← factIdents cellNames[0]! "difference"
-    let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
-    evalTactic (← `(tactic| (
-      refine Body.triple_binary_inventory _ rfl rfl (Register.usub _) (Register.SpillsNat _ _)
-        rfl rfl _ _ ?_ (Register.usub_holds (by assumption) (by assumption)) ?_
-      · intros; exact rfl
-      rintro _ ⟨$difference, $overflow, $difference', $overflow', hResults, $hDifference,
-        $hOverflow, hRel, hBound, hOverflowMin, hOverflowMax⟩
-      subst hResults
-      simp [Width.size] at hRel hBound
-      compute_inventory)))
-  | ``Instruction.isub =>
-    let (difference, difference', hDifference) ← factIdents cellNames[0]! "difference"
-    let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
-    evalTactic (← `(tactic| (
-      refine Body.triple_binary_inventory _ rfl rfl (Register.isub _) (Register.SpillsInt _ _)
-        rfl rfl _ _ ?_ (Register.isub_holds (by assumption) (by assumption)) ?_
-      · intros; exact rfl
-      rintro _ ⟨$difference, $overflow, $difference', $overflow', hResults, $hDifference, $hOverflow, hRel, hMin, hMax,
-        hOverflowMin, hOverflowMax⟩
-      subst hResults
-      simp [Width.size] at hRel
-      simp [Width.size, CWord.minInt] at hMin
-      simp [Width.size, CWord.maxInt] at hMax
-      compute_inventory)))
+  | ``Instruction.uadd => stepSpill cellNames "sum" ``Register.uadd ``Register.uadd_holds
+  | ``Instruction.iadd => stepSpill cellNames "sum" ``Register.iadd ``Register.iadd_holds
+  | ``Instruction.usub => stepSpill cellNames "diff" ``Register.usub ``Register.usub_holds
+  | ``Instruction.isub => stepSpill cellNames "diff" ``Register.isub ``Register.isub_holds
   | ``Instruction.copy =>
     evalTactic (← `(tactic| (
       refine Body.triple_copy_inventory _ rfl ?_
