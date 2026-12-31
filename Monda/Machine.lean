@@ -134,6 +134,11 @@ def Width.size : Width → Nat
   | .b8 => 8
   | .sz => ADDR_SIZE
 
+instance Width.size_neZero (w : Width) : NeZero w.size where
+  out := by
+    have hAddress := ADDR_BITS_ge8
+    cases w <;> simp only [Width.size, ADDR_SIZE] <;> omega
+
 
 /-- Facet carried by a register, independent of its bytes. `store`
 ignores it. -/
