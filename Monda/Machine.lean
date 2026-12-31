@@ -1117,27 +1117,13 @@ theorem Body.triple_conseq
   intro regs' st' oracle' hrun
   exact hQ'Q regs' st' (hTriple regs hTypes st oracle (hPP' regs st hP) regs' st' oracle' hrun)
 
-structure Fn.Raw where
+structure Fn where
   frame  : Frame
   legend : Vector (Option String) frame.vars.length
   body   : Body frame
 
-
-def Fn.Raw.WF (f : Fn.Raw) : Prop := ∀ s ∈ f.body, s.val.WF
-
-
-instance (f : Fn.Raw) : Decidable f.WF :=
-  inferInstanceAs (Decidable (∀ s ∈ f.body, s.val.WF))
-
-
-def Fn := { f : Fn.Raw // f.WF }
-
-
-abbrev Fn.frame (f : Fn) : Frame := f.val.frame
-abbrev Fn.body (f : Fn) : Body f.frame := f.val.body
-
 def Fn.outputNames (f : Fn) (stmt : Op f.frame) : List (Option String) :=
-  stmt.outs.map fun slot => f.val.legend[slot]
+  stmt.outs.map fun slot => f.legend[slot]
 
 
 /-- Arguments fill the leading cells; `rets` and `auxs` start as poison,
@@ -1457,7 +1443,7 @@ elab_rules : term
         logErrorAt entry m!"duplicate name in legend"
       legend := legend.push name
     let body : TSyntax `term := ⟨← resolveCellNames legend body⟩
-    elabTerm (← `((⟨{ frame := $frame, legend := #v[$entries,*], body := $body }, by decide⟩ : Fn))) none
+    elabTerm (← `(({ frame := $frame, legend := #v[$entries,*], body := $body } : Fn))) none
 
 
 def Register.SpillsNat (w : Width) (total : Int) (results : Vector Register 2) : Prop :=
