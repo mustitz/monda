@@ -1016,7 +1016,14 @@ instance (relation : Relation) (number : Int) : Decidable (relation.Accepts numb
 
 inductive Stmt (frame : Frame) where
   | op (op : Op frame)
+  | ite (slot : Slot frame) (hNumeric : frame.vars[slot].f ≠ .raw)
+      (relation : Relation) (thenBody elseBody : List (Stmt frame))
 
+
+abbrev Body (frame : Frame) : Type := List (Stmt frame)
+
+
+mutual
 
 def Stmt.plan
   (e : Endian) {frame : Frame} (stmt : Stmt frame)
@@ -1025,9 +1032,12 @@ def Stmt.plan
 : VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } :=
   match stmt with
   | .op operation => operation.plan e regs hTypes
-
-
-abbrev Body (frame : Frame) : Type := List (Stmt frame)
+  | .ite slot hNumeric relation thenBody elseBody =>
+    let number := regs[slot].toInt (by rw [(hTypes slot).same_ty]; exact hNumeric)
+    if relation.Accepts number
+      then plan e thenBody regs hTypes
+      else plan e elseBody regs hTypes
+termination_by structural stmt
 
 
 def plan
@@ -1041,6 +1051,9 @@ def plan
   | stmt :: rest => do
     let regs₁ ← stmt.plan e regs hTypes
     plan e rest regs₁.val regs₁.property
+termination_by structural body
+
+end
 
 
 def Body.Triple
