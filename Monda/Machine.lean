@@ -1937,6 +1937,19 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | .app (.app (.const ``Option.some _) _) (.lit (.strVal text)) => some text
     | _ => none)
 
+open Lean Meta in
+def readCellText (post slot : Expr) : MetaM MessageData := do
+  let some leave := post.find? (·.isAppOf ``Fn.leave)
+    | throwError "no function in the goal"
+  let legend ← mkAppM ``Fn.legend #[leave.getArg! 0]
+  let name ← whnf (← mkAppM ``Vector.get #[legend, slot])
+  match name with
+  | .app (.app (.const ``Option.some _) _) (.lit (.strVal text)) => return m!"%{text}"
+  | _ =>
+    let_expr Fin.mk _ number _ := (← whnf slot)
+      | return m!"%{slot}"
+    return m!"%{← whnf number}"
+
 open Lean Elab Tactic in
 def stepSpill
   (cellNames : Array (Option String)) (fallback : String)
@@ -1974,14 +1987,20 @@ elab "step_next" : tactic => withMainContext do
 
 open Lean Meta Elab Tactic in
 elab "step_if" : tactic => withMainContext do
-  let_expr Body.Triple _ _ _ body _ := (← whnfCore (← getMainTarget))
+  let_expr Body.Triple _ _ pre body post := (← whnfCore (← getMainTarget))
     | throwError "step_if: the goal is not a body triple"
   let_expr List.cons _ stmt rest := (← whnf body)
     | throwError "step_if: no instructions left, use step_finalize"
-  let_expr Stmt.ite _ _ _ _ _ _ := (← whnf stmt)
+  let_expr Stmt.ite _ slot _ _ _ _ := (← whnf stmt)
     | throwError "step_if: the next statement is not #if"
   let_expr List.nil _ := (← whnf rest)
     | throwError "step_if: there is code after #if"
+  let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
+    | throwError "step_if: no inventory in the goal"
+  let register ← whnf (← mkAppM ``Vector.get #[describes.getArg! 1, slot])
+  if register.isAppOf ``Option.none then
+    let cell ← readCellText post slot
+    throwError "step_if: {cell} is unknown"
   evalTactic (← `(tactic| (
     refine Body.triple_ite_inventory _ rfl
       (by first
