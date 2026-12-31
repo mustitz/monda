@@ -1453,6 +1453,19 @@ theorem Body.triple_nil_inventory
       exact (hDescribes ⟨f.frame.args.length + i.val, by have := i.isLt; simp [Frame.vars]; omega⟩ reg hcase).symm
   rwa [hEq] at hQ
 
+theorem Body.triple_nil_known
+  (e : Endian)
+  {frame : Frame}
+  {inventory : Inventory frame}
+  {Known : Inventory frame → Prop}
+  (hKnown : Known inventory)
+:
+  Body.Triple e
+    (fun regs _ => inventory.Describes regs)
+    []
+    (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs)
+:= Body.triple_nil e _ _ fun _ _ hDescribes => ⟨inventory, hKnown, hDescribes⟩
+
 macro "step_finalize" : tactic => `(tactic| (
   apply Body.triple_nil_inventory
   intro rets st
