@@ -1956,9 +1956,9 @@ def factIdents (cellName : Option String) (fallback : String)
 
 open Lean Meta in
 def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
-  let_expr Body.Triple _ frame _ body post := (← whnfCore goal)
+  let_expr Body.Triple _ frame _ body _ := (← whnfCore goal)
     | throwError "step_next: the goal is not a body triple"
-  let some leave := post.find? (·.isAppOf ``Fn.leave)
+  let_expr Fn.frame function := frame
     | throwError "step_next: no function in the goal"
   let_expr List.cons _ stmt _ := (← whnf body)
     | throwError "step_next: no instructions left, use step_finalize"
@@ -1966,7 +1966,7 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | throwError "step_next: the next statement is not an instruction"
   let some instr := (← whnf (mkApp2 (mkConst ``Op.instr) frame op)).constName?
     | throwError "step_next: cannot read the instruction"
-  let names ← reduce (← mkAppM ``Fn.outputNames #[leave.getArg! 0, op])
+  let names ← reduce (← mkAppM ``Fn.outputNames #[function, op])
   let some (_, entries) := names.listLit?
     | throwError "step_next: cannot read output names"
   return (instr, entries.toArray.map fun
@@ -1974,10 +1974,10 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | _ => none)
 
 open Lean Meta in
-def readCellText (post slot : Expr) : MetaM MessageData := do
-  let some leave := post.find? (·.isAppOf ``Fn.leave)
+def readCellText (frame slot : Expr) : MetaM MessageData := do
+  let_expr Fn.frame function := frame
     | throwError "no function in the goal"
-  let legend ← mkAppM ``Fn.legend #[leave.getArg! 0]
+  let legend ← mkAppM ``Fn.legend #[function]
   let name ← whnf (← mkAppM ``Vector.get #[legend, slot])
   match name with
   | .app (.app (.const ``Option.some _) _) (.lit (.strVal text)) => return m!"%{text}"
@@ -2023,7 +2023,7 @@ elab "step_next" : tactic => withMainContext do
 
 open Lean Meta Elab Tactic in
 elab "step_if" : tactic => withMainContext do
-  let_expr Body.Triple _ _ pre body post := (← whnfCore (← getMainTarget))
+  let_expr Body.Triple _ frame pre body _ := (← whnfCore (← getMainTarget))
     | throwError "step_if: the goal is not a body triple"
   let_expr List.cons _ stmt rest := (← whnf body)
     | throwError "step_if: no instructions left, use step_finalize"
@@ -2033,7 +2033,7 @@ elab "step_if" : tactic => withMainContext do
     | throwError "step_if: there is code after #if"
   let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
     | throwError "step_if: no inventory in the goal"
-  let cell ← readCellText post slot
+  let cell ← readCellText frame slot
   let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[describes.getArg! 1, slot]))
     | throwError "step_if: {cell} is unknown"
   let condition ← Term.exprToSyntax condition
