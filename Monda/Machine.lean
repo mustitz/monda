@@ -712,6 +712,12 @@ theorem VM.run_set (s : State × Oracle) (st : State) (oracle : Oracle) :
     (set s : VM Unit).run st oracle = (.ok (), s.1, s.2) := rfl
 
 
+/-- `pure` returns the value and changes nothing. -/
+
+theorem VM.run_pure {α : Type} (value : α) (st : State) (oracle : Oracle) :
+    (pure value : VM α).run st oracle = (.ok value, st, oracle) := rfl
+
+
 /-- Instructions of the machine. -/
 
 inductive Instruction
@@ -1221,6 +1227,32 @@ theorem Body.triple_conseq
   intro hPP' hTriple hQ'Q regs hTypes st oracle hP
   intro regs' st' oracle' hrun
   exact hQ'Q regs' st' (hTriple regs hTypes st oracle (hPP' regs st hP) regs' st' oracle' hrun)
+
+theorem Body.triple_unwritten
+  (e : Endian)
+  {frame : Frame}
+  {slot : Slot frame}
+  {reg : Register}
+  (body : Body frame)
+  (hUnwritten : slot ∉ Body.outs body)
+:
+  Body.Triple e (fun regs _ => regs[slot] = reg) body (fun regs _ => regs[slot] = reg)
+:= by
+  match body with
+  | [] => exact Body.triple_nil e _ _ fun _ _ hReg => hReg
+  | .op _ :: rest =>
+    simp only [Body.outs, Stmt.outs, List.mem_append, not_or] at hUnwritten
+    refine Body.triple_cons e _ _ _ _ _ ?_ (Body.triple_unwritten e rest hUnwritten.2)
+    grind [Body.Triple, plan, Stmt.plan, Op.plan, VM.run_bind, VM.run_pure,
+      Frame.scatter_get_of_not_mem]
+  | .ite _ _ _ thenBody elseBody :: rest =>
+    simp only [Body.outs, Stmt.outs, List.mem_append, not_or] at hUnwritten
+    refine Body.triple_cons e _ _ _ _ _ ?_ (Body.triple_unwritten e rest hUnwritten.2)
+    intro regs hTypes
+    simp only [plan, Stmt.plan, Subtype.eta, bind_pure]
+    split
+    · exact Body.triple_unwritten e thenBody hUnwritten.1.1 regs hTypes
+    · exact Body.triple_unwritten e elseBody hUnwritten.1.2 regs hTypes
 
 structure Fn where
   frame  : Frame
