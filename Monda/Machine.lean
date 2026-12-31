@@ -1393,19 +1393,24 @@ elab_rules : term
     elabTerm (← `((⟨{ frame := $frame, legend := #v[$entries,*], body := $body }, by decide⟩ : Fn))) none
 
 
+def Register.SpillsNat (w : Width) (total : Int) (results : Vector Register 2) : Prop :=
+  ∃ (word overflow : Register) (word' : Nat) (overflow' : Int),
+    results = #v[word, overflow]
+    ∧ word.HoldsNat (.unsigned w) word'
+    ∧ overflow.HoldsInt .i8 overflow'
+    ∧ total = word' + (256 ^ w.size : Nat) * overflow'
+    ∧ word' < 256 ^ w.size
+    ∧ -1 ≤ overflow'
+    ∧ overflow' ≤ 1
+
+
 theorem Register.uadd_holds
   {w : Width} {r₁ r₂ : Register} {a b : Nat}
   (hHolds₁ : r₁.HoldsNat (.unsigned w) a)
   (hHolds₂ : r₂.HoldsNat (.unsigned w) b)
 :
-  let result := Register.uadd w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
-  ∃ sum overflow,
-    result[0].HoldsNat (.unsigned w) sum
-    ∧ result[1].HoldsInt .i8 overflow
-    ∧ (a : Int) + b = sum + (256 ^ w.size : Nat) * overflow
-    ∧ sum < 256 ^ w.size
-    ∧ -1 ≤ overflow
-    ∧ overflow ≤ 1
+  Register.SpillsNat w ((a : Int) + b)
+    (Register.uadd w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty)
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
   obtain ⟨ty₂, word₂⟩ := r₂
@@ -1417,8 +1422,8 @@ theorem Register.uadd_holds
   subst hValue₂
   have hClean := TWord.ripple_clean CWord.uadd hClean₁ hClean₂
   have hOverflow := CWord.uadd_overflow_range word₁.values word₂.values
-  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _, CWord.toNat_lt _,
-    hOverflow.1, hOverflow.2⟩
+  exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_uadd _ _,
+    CWord.toNat_lt _, hOverflow.1, hOverflow.2⟩
 
 
 theorem Register.iadd_holds
@@ -1562,6 +1567,8 @@ theorem Body.triple_binary_inventory
   {outs : List (Slot frame)}
   {firstTy secondTy : Ty}
   {a b : Register}
+  (_hInps : stmt.inps = [first, second])
+  (_hOuts : stmt.outs = outs)
   (op : (r₁ r₂ : Register) → r₁.ty = firstTy → r₂.ty = secondTy → Vector Register outs.length)
   (Facts : Vector Register outs.length → Prop)
   (ha : inventory[first] = some a)
@@ -1574,63 +1581,25 @@ theorem Body.triple_binary_inventory
       = (.ok (Frame.scatter regs outs (op regs[first] regs[second] hFirst hSecond)), st, oracle))
   (hFacts : Facts (op a b hTy₁ hTy₂))
   (hRest : ∀ results, Facts results →
-    let updated := Frame.scatter inventory outs (results.map some)
+    let updated := Frame.scatter inventory outs (Vector.ofFn fun i => some results[i])
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
 :
   Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
 := by
-  refine Body.triple_pure_inventory e outs (op a b hTy₁ hTy₂) ?_ (hRest _ hFacts)
+  have hSome : (op a b hTy₁ hTy₂).map some = Vector.ofFn fun i => some (op a b hTy₁ hTy₂)[i]
+  := by
+    apply Vector.ext
+    intro i hi
+    simp
+
+  refine Body.triple_pure_inventory e outs (op a b hTy₁ hTy₂) ?_
+    (by rw [hSome]; exact hRest _ hFacts)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
   subst hEq₁
   subst hEq₂
   exact hRun regs hTypes st oracle hTy₁ hTy₂
-
-theorem Body.triple_uadd_inventory
-  (e : Endian)
-  {frame : Frame}
-  {Q : Frame.Assert frame}
-  {rest : Body frame}
-  {inventory : Inventory frame}
-  {stmt : Stmt frame}
-  {w : Width}
-  {first second sum overflow : Slot frame}
-  {a b : Register}
-  {a' b' : Nat}
-  (hUadd : stmt.val = ⟨.uadd, w, [first, second], [sum, overflow]⟩)
-  (ha : inventory[first] = some a)
-  (hb : inventory[second] = some b)
-  (ha' : a.HoldsNat (.unsigned w) a')
-  (hb' : b.HoldsNat (.unsigned w) b')
-  (hRest : ∀ (sumRegister overflowRegister : Register) (sum' : Nat) (overflow' : Int),
-    sumRegister.HoldsNat (.unsigned w) sum' →
-    overflowRegister.HoldsInt .i8 overflow' →
-    (a' : Int) + b' = sum' + (256 ^ w.size : Nat) * overflow' →
-    sum' < 256 ^ w.size →
-    -1 ≤ overflow' →
-    overflow' ≤ 1 →
-    let updated := Frame.scatter inventory [sum, overflow]
-      #v[some sumRegister, some overflowRegister]
-    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
-:
-  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
-:= by
-  obtain ⟨raw, hwf⟩ := stmt
-  subst hUadd
-  obtain ⟨sum', overflow', hSum, hOverflow, hRel, hBound, hOverflowMin, hOverflowMax⟩ :=
-    Register.uadd_holds ha' hb'
-  refine Body.triple_pure_inventory e [sum, overflow]
-    (Register.uadd w a b ha'.same_ty hb'.same_ty)
-    ?_ (by
-      simp only [Register.uadd, Register.apply]
-      simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hBound hOverflowMin hOverflowMax)
-  intro regs hTypes st oracle hDescribes
-  have hEq₁ : regs[first] = a := hDescribes first a ha
-  have hEq₂ : regs[second] = b := hDescribes second b hb
-  subst hEq₁
-  subst hEq₂
-  exact rfl
 
 theorem Body.triple_iadd_inventory
   (e : Endian)
@@ -1869,8 +1838,12 @@ elab "step_next" : tactic => withMainContext do
     let (sum, sum', hSum) ← factIdents cellNames[0]! "sum"
     let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
     evalTactic (← `(tactic| (
-      refine Body.triple_uadd_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
-      intro $sum $overflow $sum' $overflow' $hSum $hOverflow hRel hBound hOverflowMin hOverflowMax
+      refine Body.triple_binary_inventory _ rfl rfl (Register.uadd _) (Register.SpillsNat _ _)
+        rfl rfl _ _ ?_ (Register.uadd_holds (by assumption) (by assumption)) ?_
+      · intros; exact rfl
+      rintro _ ⟨$sum, $overflow, $sum', $overflow', hResults, $hSum, $hOverflow, hRel, hBound,
+        hOverflowMin, hOverflowMax⟩
+      subst hResults
       simp [Width.size] at hRel hBound
       compute_inventory)))
   | ``Instruction.iadd =>
