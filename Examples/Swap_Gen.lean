@@ -35,12 +35,6 @@ theorem swap_i32_spec
   Fn.Triple e swap_i32 (swap_i32_pre a b a' b') (swap_i32_post a' b')
 := by
   step_enter
-
-  rename_i hLeft hRight
-  have hLeftRange := hLeft.range
-  have hRightRange := hRight.range
-  simp [Width.size, CWord.minInt, CWord.maxInt] at hLeftRange hRightRange
-
   step_next
   step_next
   step_next

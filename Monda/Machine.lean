@@ -1291,13 +1291,28 @@ elab "compute_inventory" : tactic => withMainContext do
   let target := triple.replace fun part => if part == inventory then some computed else none
   replaceMainGoal [← (← getMainGoal).change target]
 
+open Lean Elab Tactic in
+elab "derive_ranges" : tactic => withMainContext do
+  for fact in ← getLCtx do
+    let type ← instantiateMVars fact.type
+    let holds ← Term.exprToSyntax fact.toExpr
+    if type.isAppOf ``Register.HoldsNat then
+      evalTactic (← `(tactic| (
+        have hRange := Register.HoldsNat.range $holds
+        simp [Width.size] at hRange)))
+    else if type.isAppOf ``Register.HoldsInt then
+      evalTactic (← `(tactic| (
+        have hRange := Register.HoldsInt.range $holds
+        simp [Width.size, CWord.minInt, CWord.maxInt] at hRange)))
+
 macro "step_enter" : tactic => `(tactic| (
   apply Fn.triple_of_inventory
   intro args st pre
   repeat obtain ⟨_, pre⟩ : _ ∧ _ := pre
   subst args
   try clear st
-  compute_inventory))
+  compute_inventory
+  derive_ranges))
 
 
 def Inventory.leave
