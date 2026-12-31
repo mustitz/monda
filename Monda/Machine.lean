@@ -1028,11 +1028,11 @@ def plan
   (body : Body frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
-: VM (Vector Register frame.vars.length) :=
+: VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } :=
   match body with
-  | [] => pure regs
-  | s :: rest => do
-    let regs₁ ← s.plan e regs hTypes
+  | [] => pure ⟨regs, hTypes⟩
+  | stmt :: rest => do
+    let regs₁ ← stmt.plan e regs hTypes
     plan e rest regs₁.val regs₁.property
 
 
@@ -1041,7 +1041,7 @@ def Body.Triple
   (P : Frame.Assert frame) (body : Body frame) (Q : Frame.Assert frame)
 : Prop :=
   ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
-    (∀ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle') → Q regs' st')
+    (∀ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle') → Q regs'.val st')
 
 
 def Body.AHalts
@@ -1058,7 +1058,7 @@ theorem Body.ahalts_nil
   Body.AHalts e P []
 := by
   intro regs hTypes st oracle hP
-  exact ⟨regs, st, oracle, rfl⟩
+  exact ⟨⟨regs, hTypes⟩, st, oracle, rfl⟩
 
 
 theorem Body.ahalts_cons
@@ -1074,10 +1074,10 @@ theorem Body.ahalts_cons
   rcases hStep : (stmt.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok regs₁ =>
-    have hSingletonRun : (plan e [stmt] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
+    have hSingletonRun : (plan e [stmt] regs hTypes).run st oracle = (.ok regs₁, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
       rfl
-    have hR := hPR regs hTypes st oracle hP regs₁.val st₁ oracle₁ hSingletonRun
+    have hR := hPR regs hTypes st oracle hP regs₁ st₁ oracle₁ hSingletonRun
     obtain ⟨regs', st', oracle', hrun2⟩ := hAHalts2 regs₁.val regs₁.property st₁ oracle₁ hR
     refine ⟨regs', st', oracle', ?_⟩
     simp only [plan, VM.run_bind, hStep]
@@ -1129,10 +1129,10 @@ theorem Body.triple_cons
   cases stepResult with
   | ok regs₁ =>
     rw [hStep] at hrun
-    have hSingletonRun : (plan e [stmt] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
+    have hSingletonRun : (plan e [stmt] regs hTypes).run st oracle = (.ok regs₁, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
       rfl
-    have hR := hPR regs hTypes st oracle hP regs₁.val st₁ oracle₁ hSingletonRun
+    have hR := hPR regs hTypes st oracle hP regs₁ st₁ oracle₁ hSingletonRun
     exact hRQ regs₁.val regs₁.property st₁ oracle₁ hR regs' st' oracle' hrun
   | error abort =>
     rw [hStep] at hrun
@@ -1194,7 +1194,7 @@ def Fn.plan
   let entered := f.enter args oracle
   set (st, entered.1)
   let regs' ← Monda.plan e f.body entered.2 (Fn.enter_types f args hArgTypes oracle)
-  pure (Vector.ofFn (Fn.leave f regs'))
+  pure (Vector.ofFn (Fn.leave f regs'.val))
 
 
 abbrev Fn.Pre (f : Fn) : Type :=
@@ -1645,8 +1645,11 @@ theorem Body.ahalts_pure
 := by
   intro regs hTypes st oracle hP
   obtain ⟨outs, hOuts⟩ := hPure _ (op.inps_fit regs hTypes)
+  have hOutsFit := op.outs_fit outs.val outs.property
   have hRun : (plan e [.op op] regs hTypes).run st oracle
-      = (.ok (Frame.scatter regs op.outs (outs.val.cast op.outs_length)), st, oracle) := by
+      = (.ok ⟨Frame.scatter regs op.outs (outs.val.cast op.outs_length),
+          Frame.scatter_sameTypes regs op.outs (outs.val.cast op.outs_length) hTypes hOutsFit⟩,
+          st, oracle) := by
     simp only [plan, Stmt.plan, Op.plan, VM.run_bind, hOuts]
     rfl
   exact ⟨_, st, oracle, hRun⟩
@@ -1661,8 +1664,8 @@ theorem Body.triple_pure_inventory
   (outs : List (Slot frame))
   (results : Vector Register outs.length)
   (hRun : ∀ regs hTypes st oracle, inventory.Describes regs →
-    (plan e [.op op] regs hTypes).run st oracle
-      = (.ok (Frame.scatter regs outs results), st, oracle))
+    ∃ hTypes', (plan e [.op op] regs hTypes).run st oracle
+      = (.ok ⟨Frame.scatter regs outs results, hTypes'⟩, st, oracle))
   (hRest :
     let updated := Frame.scatter inventory outs (results.map some)
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
@@ -1674,7 +1677,8 @@ theorem Body.triple_pure_inventory
     Q _ rest ?hPR hRest
   case hPR =>
     intro regs hTypes st oracle hDescribes regs' st' oracle' hrun
-    rw [hRun regs hTypes st oracle hDescribes] at hrun
+    obtain ⟨hTypes', hEq⟩ := hRun regs hTypes st oracle hDescribes
+    rw [hEq] at hrun
     injection hrun with hok _
     injection hok with hregs
     subst hregs
@@ -1701,8 +1705,8 @@ theorem Body.triple_binary_inventory
   (hTy₂ : b.ty = secondTy)
   (hRun : ∀ regs hTypes st oracle
     (hFirst : regs[first].ty = firstTy) (hSecond : regs[second].ty = secondTy),
-    (plan e [.op op] regs hTypes).run st oracle
-      = (.ok (Frame.scatter regs outs (apply regs[first] regs[second] hFirst hSecond)), st, oracle))
+    ∃ hTypes', (plan e [.op op] regs hTypes).run st oracle
+      = (.ok ⟨Frame.scatter regs outs (apply regs[first] regs[second] hFirst hSecond), hTypes'⟩, st, oracle))
   (hFacts : Facts (apply a b hTy₁ hTy₂))
   (hRest : ∀ results, Facts results →
     let updated := Frame.scatter inventory outs (Vector.ofFn fun i => some results[i])
@@ -1732,9 +1736,10 @@ theorem plan_copy
   (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
   (st : State) (oracle : Oracle)
 :
-  (plan e [.op ⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
-    = (.ok (Frame.scatter regs [target] #v[regs[source]]), st, oracle)
-:= rfl
+  ∃ hTypes' : SameTypes frame.vars (Frame.scatter regs [target] #v[regs[source]]),
+    (plan e [.op ⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
+      = (.ok ⟨Frame.scatter regs [target] #v[regs[source]], hTypes'⟩, st, oracle)
+:= ⟨_, rfl⟩
 
 theorem Inventory.describes_copy
   {frame : Frame}
@@ -1781,7 +1786,8 @@ theorem Body.triple_copy_inventory
     (fun regs' _ => Inventory.Describes (Frame.scatter inventory [target] #v[inventory[source]]) regs')
     Q _ rest ?hPR hRest
   intro regs hTypes st oracle hDescribes regs' st' oracle' hrun
-  rw [plan_copy e t source target hwf regs hTypes st oracle] at hrun
+  obtain ⟨hTypes', hEq⟩ := plan_copy e t source target hwf regs hTypes st oracle
+  rw [hEq] at hrun
   injection hrun with hok _
   injection hok with hregs
   subst hregs
@@ -1829,7 +1835,7 @@ def stepSpill
   evalTactic (← `(tactic| (
     refine Body.triple_binary_inventory _ rfl rfl ($op _) _
       rfl rfl _ _ ?_ ($holds (by assumption) (by assumption)) ?_
-    · intros; exact rfl
+    · intros; exact ⟨_, rfl⟩
     rintro _ ⟨$word, $overflow, $word', $overflow', hResults, $hWord, $hOverflow, hRel, hRange,
       hOverflowMin, hOverflowMax⟩
     subst hResults
