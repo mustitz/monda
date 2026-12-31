@@ -280,6 +280,23 @@ def Register.toInt (reg : Register) (hNumeric : reg.ty.f ≠ .raw) : Int :=
   | .raw,      hNumeric => absurd rfl hNumeric
 
 
+theorem Register.HoldsInt.toInt_eq
+  {reg : Register} {w : Width} {number : Int}
+  (hHolds : reg.HoldsInt (.signed w) number)
+  (hNumeric : reg.ty.f ≠ .raw)
+:
+  reg.toInt hNumeric = number
+:= by
+  obtain ⟨hTy, _, hValue⟩ := hHolds
+  subst hValue
+  have hF : reg.ty.f = Facet.signed := by rw [hTy]
+  unfold Register.toInt
+  split
+  · next heq _ => exact absurd (hF.symm.trans heq) (by decide)
+  · rfl
+  · next heq _ => exact absurd heq hNumeric
+
+
 structure Register.Fits (r : Register) (t : Ty) : Prop where
   same_ty : r.ty = t
 
