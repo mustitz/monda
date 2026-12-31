@@ -1877,6 +1877,36 @@ theorem Body.triple_copy_inventory
   subst hregs
   exact Inventory.describes_copy inventory regs source target hDescribes
 
+theorem Body.triple_ite_inventory
+  (e : Endian)
+  {frame : Frame}
+  {Q : Frame.Assert frame}
+  {inventory : Inventory frame}
+  {slot : Slot frame}
+  {hNumeric : frame.vars[slot].f ≠ .raw}
+  {relation : Relation}
+  {thenBody elseBody : Body frame}
+  {condition : Register}
+  {number : Int}
+  (hCondition : inventory[slot] = some condition)
+  (hNumber : ∀ hNotRaw, condition.toInt hNotRaw = number)
+  (hThen : relation.Accepts number →
+    Body.Triple e (fun regs _ => inventory.Describes regs) thenBody Q)
+  (hElse : ¬ relation.Accepts number →
+    Body.Triple e (fun regs _ => inventory.Describes regs) elseBody Q)
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs)
+    [.ite slot hNumeric relation thenBody elseBody] Q
+:= by
+  intro regs hTypes st oracle hDescribes regs' st' oracle' hrun
+  obtain rfl := hDescribes slot condition hCondition
+  simp only [plan, Stmt.plan, hNumber, Subtype.eta, bind_pure] at hrun
+  by_cases hAccepts : relation.Accepts number
+  · rw [if_pos hAccepts] at hrun
+    exact hThen hAccepts regs hTypes st oracle hDescribes regs' st' oracle' hrun
+  · rw [if_neg hAccepts] at hrun
+    exact hElse hAccepts regs hTypes st oracle hDescribes regs' st' oracle' hrun
+
 open Lean Elab Tactic in
 def factIdents (cellName : Option String) (fallback : String)
 : TacticM (Ident × Ident × Ident) := do
