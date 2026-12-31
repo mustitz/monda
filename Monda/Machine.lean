@@ -2005,14 +2005,20 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | _ => none)
 
 open Lean Meta in
-def readCellText (frame slot : Expr) : MetaM MessageData := do
+def readCellName (frame slot : Expr) : MetaM (Option String) := do
   let_expr Fn.frame function := frame
     | throwError "no function in the goal"
   let legend ← mkAppM ``Fn.legend #[function]
   let name ← whnf (← mkAppM ``Vector.get #[legend, slot])
   match name with
-  | .app (.app (.const ``Option.some _) _) (.lit (.strVal text)) => return m!"%{text}"
-  | _ =>
+  | .app (.app (.const ``Option.some _) _) (.lit (.strVal text)) => return some text
+  | _ => return none
+
+open Lean Meta in
+def readCellText (frame slot : Expr) : MetaM MessageData := do
+  match ← readCellName frame slot with
+  | some name => return m!"%{name}"
+  | none =>
     let_expr Fin.mk _ number _ := (← whnf slot)
       | return m!"%{slot}"
     return m!"%{← whnf number}"
