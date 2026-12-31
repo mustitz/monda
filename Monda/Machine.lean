@@ -1972,4 +1972,12 @@ elab "step_next" : tactic => withMainContext do
       compute_inventory)))
   | _ => throwError "step_next: no rule for {instr}"
 
+macro "step_if" : tactic => `(tactic| (
+  refine Body.triple_ite_inventory _ rfl
+    (by first
+      | exact Register.HoldsInt.toInt_eq (by assumption)
+      | exact Register.HoldsNat.toInt_eq (by assumption))
+    (fun hCondition => ?_) (fun hCondition => ?_)
+  <;> simp only [Relation.Accepts] at hCondition))
+
 end Monda
