@@ -193,6 +193,12 @@ def Signature.arithmetic (facet : Facet) : Signature where
   inps   := fun w => [⟨w, facet⟩, ⟨w, facet⟩]
   outs   := fun w => [⟨w, facet⟩, .i8]
 
+def Signature.carry (facet : Facet) : Signature where
+  Params := Width
+  guard  := fun _ => True
+  inps   := fun w => [⟨w, facet⟩, .i8]
+  outs   := fun w => [⟨w, facet⟩, .i8]
+
 
 /-- A register value: a machine word, its bytes least significant
 first, regardless of `Endian` — `Endian` only governs the order
@@ -669,7 +675,7 @@ theorem VM.run_set (s : State × Oracle) (st : State) (oracle : Oracle) :
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load | store | alloc | copy | uadd | iadd | usub | isub
+  | load | store | alloc | copy | uadd | iadd | usub | isub | ucarry | icarry
 
 
 def Instruction.signature : Instruction → Signature
@@ -696,6 +702,8 @@ def Instruction.signature : Instruction → Signature
   | .iadd => Signature.arithmetic .signed
   | .usub => Signature.arithmetic .unsigned
   | .isub => Signature.arithmetic .signed
+  | .ucarry => Signature.carry .unsigned
+  | .icarry => Signature.carry .signed
 
 
 def Instruction.plan.apply
@@ -724,6 +732,8 @@ def Instruction.plan (_e : Endian)
   | .iadd, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.iadd inps hInpTypes
   | .usub, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.usub inps hInpTypes
   | .isub, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.isub inps hInpTypes
+  | .ucarry, _, _,    inps, hInpTypes => Instruction.plan.apply (secondTy := .i8) TWord.ucarry inps hInpTypes
+  | .icarry, _, _,    inps, hInpTypes => Instruction.plan.apply (secondTy := .i8) TWord.icarry inps hInpTypes
   | _,    _, _,      _,    _         => throw .ub
 
 
@@ -1812,6 +1822,8 @@ elab "step_next" : tactic => withMainContext do
   | ``Instruction.iadd => stepSpill cellNames "sum" ``Register.iadd ``Register.iadd_holds
   | ``Instruction.usub => stepSpill cellNames "diff" ``Register.usub ``Register.usub_holds
   | ``Instruction.isub => stepSpill cellNames "diff" ``Register.isub ``Register.isub_holds
+  | ``Instruction.ucarry => stepSpill cellNames "sum" ``Register.ucarry ``Register.ucarry_holds
+  | ``Instruction.icarry => stepSpill cellNames "sum" ``Register.icarry ``Register.icarry_holds
   | ``Instruction.copy =>
     evalTactic (← `(tactic| (
       refine Body.triple_copy_inventory _ rfl ?_
