@@ -986,6 +986,27 @@ def Op.plan
     Frame.scatter_sameTypes regs s.outs outs hTypes hOutsFit⟩
 
 
+inductive Relation where
+  | eq | lt | gt | le | ge
+
+
+def Relation.Accepts : Relation → Int → Prop
+  | .eq, number => number = 0
+  | .lt, number => number < 0
+  | .gt, number => number > 0
+  | .le, number => number ≤ 0
+  | .ge, number => number ≥ 0
+
+
+instance (relation : Relation) (number : Int) : Decidable (relation.Accepts number) :=
+  match relation with
+  | .eq => inferInstanceAs (Decidable (number = 0))
+  | .lt => inferInstanceAs (Decidable (number < 0))
+  | .gt => inferInstanceAs (Decidable (number > 0))
+  | .le => inferInstanceAs (Decidable (number ≤ 0))
+  | .ge => inferInstanceAs (Decidable (number ≥ 0))
+
+
 inductive Stmt (frame : Frame) where
   | op (op : Op frame)
 
