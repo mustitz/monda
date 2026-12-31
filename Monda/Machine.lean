@@ -2034,31 +2034,42 @@ elab "step_next" : tactic => withMainContext do
       compute_inventory)))
   | _ => throwError "step_next: no rule for {instr}"
 
+structure NextIf where
+  rest    : Lean.Expr
+  hNumber : Lean.Term
+
+
 open Lean Meta Elab Tactic in
-elab "step_if" : tactic => withMainContext do
+def readNextIf : TacticM NextIf := do
   let_expr Body.Triple _ frame pre body _ := (← whnfCore (← getMainTarget))
     | throwError "step_if: the goal is not a body triple"
   let_expr List.cons _ stmt rest := (← whnf body)
     | throwError "step_if: no instructions left, use step_finalize"
   let_expr Stmt.ite _ slot _ _ _ _ := (← whnf stmt)
     | throwError "step_if: the next statement is not #if"
-  let_expr List.nil _ := (← whnf rest)
-    | throwError "step_if: there is code after #if"
   let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
     | throwError "step_if: no inventory in the goal"
   let cell ← readCellText frame slot
   let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[describes.getArg! 1, slot]))
     | throwError "step_if: {cell} is unknown"
   let condition ← Term.exprToSyntax condition
-  try
-    Tactic.withoutRecover $ evalTactic (← `(tactic| first
-      | have hNumber := Register.HoldsInt.toInt_eq (reg := $condition) (by assumption)
-      | have hNumber := Register.HoldsNat.toInt_eq (reg := $condition) (by assumption)))
-  catch _ =>
-    throwError "step_if: no known number in {cell}"
+  let findNumber (toIntEq : Name) : TacticM Expr := do
+    elabTerm (← `($(mkCIdent toIntEq) (reg := $condition) (by assumption))) none
+  let hNumber ← findNumber ``Register.HoldsInt.toInt_eq
+    <|> findNumber ``Register.HoldsNat.toInt_eq
+    <|> throwError "step_if: no known number in {cell}"
+  return { rest, hNumber := ← Term.exprToSyntax hNumber }
+
+
+open Lean Meta Elab Tactic in
+elab "step_if" : tactic => withMainContext do
+  let nextIf ← readNextIf
+  let_expr List.nil _ := (← whnf nextIf.rest)
+    | throwError "step_if: there is code after #if"
+  let hNumber := nextIf.hNumber
   evalTactic (← `(tactic| (
-    refine Body.triple_ite_inventory _ rfl hNumber
+    refine Body.triple_ite_inventory _ rfl $hNumber
       (fun hCondition => ?_) (fun hCondition => ?_)
-    <;> (clear hNumber; simp only [Relation.Accepts] at hCondition))))
+    <;> simp only [Relation.Accepts] at hCondition)))
 
 end Monda
