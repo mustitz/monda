@@ -182,29 +182,11 @@ def Signature.copy : Signature where
   inps   := fun t => [t]
   outs   := fun t => [t]
 
-def Signature.uadd : Signature where
+def Signature.arithmetic (facet : Facet) : Signature where
   Params := Width
   guard  := fun _ => True
-  inps   := fun w => [.unsigned w, .unsigned w]
-  outs   := fun w => [.unsigned w, .i8]
-
-def Signature.iadd : Signature where
-  Params := Width
-  guard  := fun _ => True
-  inps   := fun w => [.signed w, .signed w]
-  outs   := fun w => [.signed w, .i8]
-
-def Signature.usub : Signature where
-  Params := Width
-  guard  := fun _ => True
-  inps   := fun w => [.unsigned w, .unsigned w]
-  outs   := fun w => [.unsigned w, .i8]
-
-def Signature.isub : Signature where
-  Params := Width
-  guard  := fun _ => True
-  inps   := fun w => [.signed w, .signed w]
-  outs   := fun w => [.signed w, .i8]
+  inps   := fun w => [⟨w, facet⟩, ⟨w, facet⟩]
+  outs   := fun w => [⟨w, facet⟩, .i8]
 
 
 /-- A register value: a machine word, its bytes least significant
@@ -669,10 +651,10 @@ def Instruction.signature : Instruction → Signature
       outs   := fun _ => [.ptr]
     }
   | .copy => Signature.copy
-  | .uadd => Signature.uadd
-  | .iadd => Signature.iadd
-  | .usub => Signature.usub
-  | .isub => Signature.isub
+  | .uadd => Signature.arithmetic .unsigned
+  | .iadd => Signature.arithmetic .signed
+  | .usub => Signature.arithmetic .unsigned
+  | .isub => Signature.arithmetic .signed
 
 
 def Instruction.plan.apply
@@ -1595,7 +1577,7 @@ theorem Body.ahalts_uadd
 := by
   intro regs hTypes st oracle hP
   have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.uadd] at hInputs
+  simp [Instruction.signature, Signature.arithmetic] at hInputs
   have hTypeFirst : regs[first].ty = .unsigned w := by
     rw [(hTypes first).same_ty]; simpa using hInputs.1
   have hTypeSecond : regs[second].ty = .unsigned w := by
@@ -1612,7 +1594,7 @@ theorem Body.ahalts_iadd
 := by
   intro regs hTypes st oracle hP
   have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.iadd] at hInputs
+  simp [Instruction.signature, Signature.arithmetic] at hInputs
   have hTypeFirst : regs[first].ty = .signed w := by
     rw [(hTypes first).same_ty]; simpa using hInputs.1
   have hTypeSecond : regs[second].ty = .signed w := by
@@ -1629,7 +1611,7 @@ theorem Body.ahalts_usub
 := by
   intro regs hTypes st oracle hP
   have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.usub] at hInputs
+  simp [Instruction.signature, Signature.arithmetic] at hInputs
   have hTypeFirst : regs[first].ty = .unsigned w := by
     rw [(hTypes first).same_ty]; simpa using hInputs.1
   have hTypeSecond : regs[second].ty = .unsigned w := by
@@ -1646,7 +1628,7 @@ theorem Body.ahalts_isub
 := by
   intro regs hTypes st oracle hP
   have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.isub] at hInputs
+  simp [Instruction.signature, Signature.arithmetic] at hInputs
   have hTypeFirst : regs[first].ty = .signed w := by
     rw [(hTypes first).same_ty]; simpa using hInputs.1
   have hTypeSecond : regs[second].ty = .signed w := by
