@@ -296,6 +296,22 @@ theorem Register.HoldsInt.toInt_eq
   · rfl
   · next heq _ => exact absurd heq hNumeric
 
+theorem Register.HoldsNat.toInt_eq
+  {reg : Register} {w : Width} {number : Nat}
+  (hHolds : reg.HoldsNat (.unsigned w) number)
+  (hNumeric : reg.ty.f ≠ .raw)
+:
+  reg.toInt hNumeric = number
+:= by
+  obtain ⟨hTy, _, hValue⟩ := hHolds
+  subst hValue
+  have hF : reg.ty.f = Facet.unsigned := by rw [hTy]
+  unfold Register.toInt
+  split
+  · rfl
+  · next heq _ => exact absurd (hF.symm.trans heq) (by decide)
+  · next heq _ => exact absurd heq hNumeric
+
 
 structure Register.Fits (r : Register) (t : Ty) : Prop where
   same_ty : r.ty = t
