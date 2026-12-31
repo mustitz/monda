@@ -438,6 +438,22 @@ def CWord.isub {n : Nat} (w₁ w₂ : CWord n) : CWord n × CByte :=
   have hMax₂ := w₂.toInt_le_maxInt
   CWord.ispill n (w₁.toInt - w₂.toInt) (by omega) (by omega)
 
+def CWord.ucarry {n : Nat} [NeZero n] (word : CWord n) (carry : CByte) : CWord n × CByte :=
+  have hSize : 256 ≤ 256 ^ n := Nat.le_self_pow (NeZero.ne n) 256
+  have hCarryMin : -128 ≤ carry.toInt := CWord.minInt_le_toInt #v[carry]
+  have hCarryMax : carry.toInt ≤ 127 := CWord.toInt_le_maxInt #v[carry]
+  have hBound := word.toNat_lt
+  CWord.uspill n ((word.toNat : Int) + carry.toInt) (by omega) (by omega)
+
+def CWord.icarry {n : Nat} [NeZero n] (word : CWord n) (carry : CByte) : CWord n × CByte :=
+  have hSize : 256 ≤ 256 ^ n := Nat.le_self_pow (NeZero.ne n) 256
+  have hCarryMin : -128 ≤ carry.toInt := CWord.minInt_le_toInt #v[carry]
+  have hCarryMax : carry.toInt ≤ 127 := CWord.toInt_le_maxInt #v[carry]
+  have hRange := CWord.signed_range n
+  have hMin := word.minInt_le_toInt
+  have hMax := word.toInt_le_maxInt
+  CWord.ispill n (word.toInt + carry.toInt) (by omega) (by omega)
+
 def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CByte :=
   CByte.ofSign ((w₁.toNat : Int) - w₂.toNat)
 
