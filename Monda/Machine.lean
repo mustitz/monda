@@ -1465,6 +1465,24 @@ macro_rules
     `(Stmt.op ⟨⟨$instr, $p, [$inps,*], [$outs,*]⟩, by decide⟩)
 
 
+declare_syntax_cat relation
+
+syntax "=" : relation
+syntax "<" : relation
+syntax ">" : relation
+syntax "≤" : relation
+syntax "≥" : relation
+
+
+def relationTerm : Lean.TSyntax `relation → Lean.MacroM (Lean.TSyntax `term)
+  | `(relation| =) => `(Relation.eq)
+  | `(relation| <) => `(Relation.lt)
+  | `(relation| >) => `(Relation.gt)
+  | `(relation| ≤) => `(Relation.le)
+  | `(relation| ≥) => `(Relation.ge)
+  | _              => Lean.Macro.throwUnsupported
+
+
 open Lean Elab Term in
 partial def resolveCellNames (legend : Array $ Option String) : Syntax → TermElabM Syntax
   | .node info kind args => do
