@@ -2118,6 +2118,11 @@ def readWrittenCells (frame stmt : Expr) (fact : Lean.Term) : TacticM (List Writ
   return cells
 
 
+open Lean Elab Tactic in
+def unknownIdent (cell : WrittenCell) : TacticM Ident := do
+  let base := cell.name.getD s!"cell{cell.slot}"
+  return mkIdent (← MonadQuotation.addMacroScope (Name.mkSimple base))
+
 open Lean Meta Elab Tactic in
 def buildKnown
   (frame inventory : Expr) (cells : List WrittenCell) (fact : Lean.Term)
@@ -2129,7 +2134,9 @@ def buildKnown
   let mut binders : Array Ident := #[]
   for cell in cells.reverse do
     unless cell.mentioned do
-      entries := entries.set! cell.slot (← `(none))
+      let content ← unknownIdent cell
+      entries := entries.set! cell.slot content
+      binders := #[content] ++ binders
       continue
     let (register, number, _) ← factIdents cell.name "cell"
     let_expr Ty.mk width facet := types[cell.slot]!
@@ -2171,6 +2178,9 @@ elab "step_if" " with " fact:term : tactic => focus <| withMainContext do
       let (register, number, hHolds) ← factIdents cell.name "cell"
       binders := (binders.push (← `(rcasesPat| $register:ident))).push (← `(rcasesPat| $number:ident))
       holds := holds.push (← `(rcasesPat| $hHolds:ident))
+    else
+      let content ← unknownIdent cell
+      binders := binders.push (← `(rcasesPat| $content:ident))
   let patterns := binders.push (← `(rcasesPat| hInventory)) ++ holds.push (← `(rcasesPat| hKnown))
   evalTactic (← `(tactic| (
     refine Body.triple_ite_rest_inventory _ $known rfl $hNumber
