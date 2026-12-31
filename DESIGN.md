@@ -58,16 +58,21 @@ They have their own AST, semantics and primitives on top of MuVM.
   It is separate from `State`, so a precondition cannot refer to it.
   Function entry takes the contents of poison from it.
   Random bytes and `alloc` are not used yet.
-- Only `copy` and `add` have semantics in `plan` so far.
+- `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` have semantics in `plan`.
 `load`, `store` and `alloc` stop with `ub` for now.
 - `Endian` is a parameter of a run and does not change during it
 - `copy` moves a register of any type as is.
   Poison marks go with it.
-- `add` computes through `Word.lean`, on poisoned bytes as on any other.
-  The sum is poisoned from the first poisoned byte up.
-  The overflow is a word of the same type as the arguments.
-  It is 0 or 1 for unsigned `add`, and 0, 1 or -1 for signed.
-  All of it is poisoned if any input byte is.
+- Arithmetic computes through `Word.lean`, on poisoned bytes as on any other.
+  The sign is in the name of the instruction, its only parameter is the width.
+  Every instruction returns a word and an `i8` overflow.
+  The overflow is 1 above the range, -1 below it and 0 if the result fits.
+  The word is poisoned from the first poisoned byte up.
+  The overflow is poisoned if any input byte is.
+- `uadd`, `iadd`, `usub` and `isub` take two words of the same type.
+- `ucarry` and `icarry` add an `i8` carry to a word.
+  A poisoned carry poisons the whole word.
+  Together with the four above they add and subtract numbers of any length.
 
 ## Proofs
 
@@ -75,15 +80,16 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `Inventory` is what we know about the registers at a given step of a proof.
   It holds one optional register per cell, `none` means nothing is known.
 - `Inventory.Describes` links an `Inventory` to the registers of the machine.
-- What a register holds is a separate fact, `Register.Holds`.
+- What a register holds is a separate fact, `Register.HoldsNat` or `Register.HoldsInt`.
   `Inventory` does not depend on the kind of these facts.
 - `step_enter` enters a function and splits its precondition into facts.
   The precondition must contain `args = #v[...]`.
+  It also derives the range of every argument.
 - `step_next` steps over the next instruction.
   New values are named after `legend` cells: `doubled`, `doubled'`, `hDoubled`.
   `copy` makes no new values.
   Its output cell gets what is known about the input.
-  Only `copy` and unsigned `add` are supported so far.
+  Every instruction with semantics in `plan` is supported.
 - `step_finalize` leaves a function.
   Each `Holds` in the postcondition becomes an equality of numbers.
 - The triple of a function is partial: every finished run satisfies the postcondition.
@@ -121,7 +127,7 @@ They have their own AST, semantics and primitives on top of MuVM.
   - the full old text is in git history: `DESIGN.md` before this commit
 - The Monda instance in `Basic.lean`: `MondaVar`, `MondaHeap`, `isNull`
 - `call`
-- The condition type of `ite` and the width of the `add` overflow flag
+- The condition type of `ite`
 - Polymorphic functions
 
 ### Not migrated
