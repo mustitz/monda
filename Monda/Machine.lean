@@ -1560,6 +1560,52 @@ theorem Register.isub_holds
     ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩, hOverflow.1, hOverflow.2⟩
 
 
+theorem Register.ucarry_holds
+  {w : Width} {word carry : Register} {word' : Nat} {carry' : Int}
+  (hWord : word.HoldsNat (.unsigned w) word')
+  (hCarry : carry.HoldsInt .i8 carry')
+:
+  Register.SpillsNat w ((word' : Int) + carry')
+    (Register.ucarry w word carry hWord.same_ty hCarry.same_ty)
+:= by
+  obtain ⟨wordTy, word⟩ := word
+  obtain ⟨carryTy, carry⟩ := carry
+  obtain ⟨hWordTy, hWordClean, hWordValue⟩ := hWord
+  obtain ⟨hCarryTy, hCarryClean, hCarryValue⟩ := hCarry
+  cases hWordTy
+  cases hCarryTy
+  have hByteValue := (CWord.toInt_byte carry.values).symm.trans hCarryValue
+  subst hWordValue
+  subst hByteValue
+  have hClean := TWord.flood_clean CWord.ucarry hWordClean hCarryClean
+  have hOverflow := CWord.ucarry_overflow_range word.values carry.values[0]
+  exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_ucarry _ _,
+    CWord.toNat_lt _, hOverflow.1, hOverflow.2⟩
+
+
+theorem Register.icarry_holds
+  {w : Width} {word carry : Register} {word' carry' : Int}
+  (hWord : word.HoldsInt (.signed w) word')
+  (hCarry : carry.HoldsInt .i8 carry')
+:
+  Register.SpillsInt w (word' + carry')
+    (Register.icarry w word carry hWord.same_ty hCarry.same_ty)
+:= by
+  obtain ⟨wordTy, word⟩ := word
+  obtain ⟨carryTy, carry⟩ := carry
+  obtain ⟨hWordTy, hWordClean, hWordValue⟩ := hWord
+  obtain ⟨hCarryTy, hCarryClean, hCarryValue⟩ := hCarry
+  cases hWordTy
+  cases hCarryTy
+  have hByteValue := (CWord.toInt_byte carry.values).symm.trans hCarryValue
+  subst hWordValue
+  subst hByteValue
+  have hClean := TWord.flood_clean CWord.icarry hWordClean hCarryClean
+  have hOverflow := CWord.icarry_overflow_range word.values carry.values[0]
+  exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_icarry _ _,
+    ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩, hOverflow.1, hOverflow.2⟩
+
+
 theorem Body.ahalts_pure
   (e : Endian) {frame : Frame} (P : Frame.Assert frame) (stmt : Stmt frame)
   (hPure : ∀ inps hInpTypes, ∃ outs,

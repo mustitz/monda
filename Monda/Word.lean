@@ -191,6 +191,15 @@ def CWord.toInt {n : Nat} (w : CWord n) : Int :=
 
 def CByte.toInt (byte : CByte) : Int := CWord.toInt #v[byte]
 
+theorem CWord.toInt_byte (word : CWord 1) : word.toInt = word[0].toInt := by
+  have hSingle : word = #v[word[0]] := by
+    apply Vector.ext
+    intro i hi
+    have hZero : i = 0 := by omega
+    subst hZero
+    rfl
+  exact congrArg CWord.toInt hSingle
+
 theorem CByte.toInt_zero : (0 : CByte).toInt = 0 := by decide
 
 theorem CByte.toInt_one : (1 : CByte).toInt = 1 := by decide
