@@ -1460,14 +1460,8 @@ theorem Register.usub_holds
   (hHolds₁ : r₁.HoldsNat (.unsigned w) a)
   (hHolds₂ : r₂.HoldsNat (.unsigned w) b)
 :
-  let result := Register.usub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
-  ∃ difference overflow,
-    result[0].HoldsNat (.unsigned w) difference
-    ∧ result[1].HoldsInt .i8 overflow
-    ∧ (a : Int) - b = difference + (256 ^ w.size : Nat) * overflow
-    ∧ difference < 256 ^ w.size
-    ∧ -1 ≤ overflow
-    ∧ overflow ≤ 1
+  Register.SpillsNat w ((a : Int) - b)
+    (Register.usub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty)
 := by
   obtain ⟨ty₁, word₁⟩ := r₁
   obtain ⟨ty₂, word₂⟩ := r₂
@@ -1479,8 +1473,8 @@ theorem Register.usub_holds
   subst hValue₂
   have hClean := TWord.ripple_clean CWord.usub hClean₁ hClean₂
   have hOverflow := CWord.usub_overflow_range word₁.values word₂.values
-  exact ⟨_, _, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_usub _ _, CWord.toNat_lt _,
-    hOverflow.1, hOverflow.2⟩
+  exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toNat_usub _ _,
+    CWord.toNat_lt _, hOverflow.1, hOverflow.2⟩
 
 
 theorem Register.isub_holds
@@ -1640,52 +1634,6 @@ theorem Body.triple_iadd_inventory
     ?_ (by
       simp only [Register.iadd, Register.apply]
       simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
-  intro regs hTypes st oracle hDescribes
-  have hEq₁ : regs[first] = a := hDescribes first a ha
-  have hEq₂ : regs[second] = b := hDescribes second b hb
-  subst hEq₁
-  subst hEq₂
-  exact rfl
-
-theorem Body.triple_usub_inventory
-  (e : Endian)
-  {frame : Frame}
-  {Q : Frame.Assert frame}
-  {rest : Body frame}
-  {inventory : Inventory frame}
-  {stmt : Stmt frame}
-  {w : Width}
-  {first second difference overflow : Slot frame}
-  {a b : Register}
-  {a' b' : Nat}
-  (hUsub : stmt.val = ⟨.usub, w, [first, second], [difference, overflow]⟩)
-  (ha : inventory[first] = some a)
-  (hb : inventory[second] = some b)
-  (ha' : a.HoldsNat (.unsigned w) a')
-  (hb' : b.HoldsNat (.unsigned w) b')
-  (hRest : ∀ (differenceRegister overflowRegister : Register) (difference' : Nat) (overflow' : Int),
-    differenceRegister.HoldsNat (.unsigned w) difference' →
-    overflowRegister.HoldsInt .i8 overflow' →
-    (a' : Int) - b' = difference' + (256 ^ w.size : Nat) * overflow' →
-    difference' < 256 ^ w.size →
-    -1 ≤ overflow' →
-    overflow' ≤ 1 →
-    let updated := Frame.scatter inventory [difference, overflow]
-      #v[some differenceRegister, some overflowRegister]
-    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
-:
-  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
-:= by
-  obtain ⟨raw, hwf⟩ := stmt
-  subst hUsub
-  obtain ⟨difference', overflow', hDifference, hOverflow, hRel, hBound, hOverflowMin, hOverflowMax⟩ :=
-    Register.usub_holds ha' hb'
-  refine Body.triple_pure_inventory e [difference, overflow]
-    (Register.usub w a b ha'.same_ty hb'.same_ty)
-    ?_ (by
-      simp only [Register.usub, Register.apply]
-      simpa using
-        hRest _ _ difference' overflow' hDifference hOverflow hRel hBound hOverflowMin hOverflowMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1860,8 +1808,12 @@ elab "step_next" : tactic => withMainContext do
     let (difference, difference', hDifference) ← factIdents cellNames[0]! "difference"
     let (overflow, overflow', hOverflow) ← factIdents cellNames[1]! "overflow"
     evalTactic (← `(tactic| (
-      refine Body.triple_usub_inventory _ rfl rfl rfl (by assumption) (by assumption) ?_
-      intro $difference $overflow $difference' $overflow' $hDifference $hOverflow hRel hBound hOverflowMin hOverflowMax
+      refine Body.triple_binary_inventory _ rfl rfl (Register.usub _) (Register.SpillsNat _ _)
+        rfl rfl _ _ ?_ (Register.usub_holds (by assumption) (by assumption)) ?_
+      · intros; exact rfl
+      rintro _ ⟨$difference, $overflow, $difference', $overflow', hResults, $hDifference,
+        $hOverflow, hRel, hBound, hOverflowMin, hOverflowMax⟩
+      subst hResults
       simp [Width.size] at hRel hBound
       compute_inventory)))
   | ``Instruction.isub =>
