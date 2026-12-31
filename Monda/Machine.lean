@@ -1508,66 +1508,6 @@ theorem Register.isub_holds
     CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _, hOverflow.1, hOverflow.2⟩
 
 
-theorem plan_uadd
-  (e : Endian) {frame : Frame}
-  (w : Width) (first second sum overflow : Slot frame)
-  (hwf : (⟨.uadd, w, [first, second], [sum, overflow]⟩ : Stmt.Raw frame).WF)
-  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
-  (hTy₁ : regs[first].ty = .unsigned w) (hTy₂ : regs[second].ty = .unsigned w)
-  (st : State) (oracle : Oracle)
-:
-  (plan e [⟨⟨.uadd, w, [first, second], [sum, overflow]⟩, hwf⟩] regs hTypes).run st oracle
-    = (.ok (Frame.scatter regs [sum, overflow]
-        #v[(Register.uadd w regs[first] regs[second] hTy₁ hTy₂).1,
-           (Register.uadd w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
-:= rfl
-
-
-theorem plan_iadd
-  (e : Endian) {frame : Frame}
-  (w : Width) (first second sum overflow : Slot frame)
-  (hwf : (⟨.iadd, w, [first, second], [sum, overflow]⟩ : Stmt.Raw frame).WF)
-  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
-  (hTy₁ : regs[first].ty = .signed w) (hTy₂ : regs[second].ty = .signed w)
-  (st : State) (oracle : Oracle)
-:
-  (plan e [⟨⟨.iadd, w, [first, second], [sum, overflow]⟩, hwf⟩] regs hTypes).run st oracle
-    = (.ok (Frame.scatter regs [sum, overflow]
-        #v[(Register.iadd w regs[first] regs[second] hTy₁ hTy₂).1,
-           (Register.iadd w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
-:= rfl
-
-
-theorem plan_usub
-  (e : Endian) {frame : Frame}
-  (w : Width) (first second difference overflow : Slot frame)
-  (hwf : (⟨.usub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
-  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
-  (hTy₁ : regs[first].ty = .unsigned w) (hTy₂ : regs[second].ty = .unsigned w)
-  (st : State) (oracle : Oracle)
-:
-  (plan e [⟨⟨.usub, w, [first, second], [difference, overflow]⟩, hwf⟩] regs hTypes).run st oracle
-    = (.ok (Frame.scatter regs [difference, overflow]
-        #v[(Register.usub w regs[first] regs[second] hTy₁ hTy₂).1,
-           (Register.usub w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
-:= rfl
-
-
-theorem plan_isub
-  (e : Endian) {frame : Frame}
-  (w : Width) (first second difference overflow : Slot frame)
-  (hwf : (⟨.isub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
-  (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
-  (hTy₁ : regs[first].ty = .signed w) (hTy₂ : regs[second].ty = .signed w)
-  (st : State) (oracle : Oracle)
-:
-  (plan e [⟨⟨.isub, w, [first, second], [difference, overflow]⟩, hwf⟩] regs hTypes).run st oracle
-    = (.ok (Frame.scatter regs [difference, overflow]
-        #v[(Register.isub w regs[first] regs[second] hTy₁ hTy₂).1,
-           (Register.isub w regs[first] regs[second] hTy₁ hTy₂).2]), st, oracle)
-:= rfl
-
-
 theorem Body.ahalts_pure
   (e : Endian) {frame : Frame} (P : Frame.Assert frame) (stmt : Stmt frame)
   (hPure : ∀ inps hInpTypes, ∃ outs,
@@ -1654,7 +1594,7 @@ theorem Body.triple_uadd_inventory
   have hEq₂ : regs[second] = b := hDescribes second b hb
   subst hEq₁
   subst hEq₂
-  exact plan_uadd e w first second sum overflow hwf regs hTypes ha'.same_ty hb'.same_ty st oracle
+  exact rfl
 
 theorem Body.triple_iadd_inventory
   (e : Endian)
@@ -1699,7 +1639,7 @@ theorem Body.triple_iadd_inventory
   have hEq₂ : regs[second] = b := hDescribes second b hb
   subst hEq₁
   subst hEq₂
-  exact plan_iadd e w first second sum overflow hwf regs hTypes ha'.same_ty hb'.same_ty st oracle
+  exact rfl
 
 theorem Body.triple_usub_inventory
   (e : Endian)
@@ -1744,7 +1684,7 @@ theorem Body.triple_usub_inventory
   have hEq₂ : regs[second] = b := hDescribes second b hb
   subst hEq₁
   subst hEq₂
-  exact plan_usub e w first second difference overflow hwf regs hTypes ha'.same_ty hb'.same_ty st oracle
+  exact rfl
 
 theorem Body.triple_isub_inventory
   (e : Endian)
@@ -1790,7 +1730,7 @@ theorem Body.triple_isub_inventory
   have hEq₂ : regs[second] = b := hDescribes second b hb
   subst hEq₁
   subst hEq₂
-  exact plan_isub e w first second difference overflow hwf regs hTypes ha'.same_ty hb'.same_ty st oracle
+  exact rfl
 
 theorem plan_copy
   (e : Endian) {frame : Frame}
