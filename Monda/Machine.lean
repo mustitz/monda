@@ -748,20 +748,20 @@ def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.au
 abbrev Slot (frame : Frame) : Type := Fin frame.vars.length
 
 
-structure Stmt.Raw (frame : Frame) where
+structure Op.Raw (frame : Frame) where
   instr  : Instruction
   params : instr.signature.Params
   inps   : List (Slot frame)
   outs   : List (Slot frame)
 
 
-structure Stmt.Raw.WF {frame : Frame} (s : Stmt.Raw frame) : Prop where
+structure Op.Raw.WF {frame : Frame} (s : Op.Raw frame) : Prop where
   valid_params : s.instr.signature.guard s.params
   same_inps    : s.inps.map frame.vars.get = s.instr.signature.inps s.params
   same_outs    : s.outs.map frame.vars.get = s.instr.signature.outs s.params
 
 
-instance {frame : Frame} (s : Stmt.Raw frame) : Decidable s.WF :=
+instance {frame : Frame} (s : Op.Raw frame) : Decidable s.WF :=
   decidable_of_iff
     (s.instr.signature.guard s.params ∧
       s.inps.map frame.vars.get = s.instr.signature.inps s.params ∧
@@ -769,12 +769,12 @@ instance {frame : Frame} (s : Stmt.Raw frame) : Decidable s.WF :=
     ⟨fun ⟨g, i, o⟩ => ⟨g, i, o⟩, fun ⟨g, i, o⟩ => ⟨g, i, o⟩⟩
 
 
-def Stmt (frame : Frame) := { s : Stmt.Raw frame // s.WF }
+def Op (frame : Frame) := { s : Op.Raw frame // s.WF }
 
-abbrev Stmt.instr {frame : Frame} (s : Stmt frame) : Instruction := s.val.instr
-abbrev Stmt.params {frame : Frame} (s : Stmt frame) : s.instr.signature.Params := s.val.params
-abbrev Stmt.inps {frame : Frame} (s : Stmt frame) : List (Slot frame) := s.val.inps
-abbrev Stmt.outs {frame : Frame} (s : Stmt frame) : List (Slot frame) := s.val.outs
+abbrev Op.instr {frame : Frame} (s : Op frame) : Instruction := s.val.instr
+abbrev Op.params {frame : Frame} (s : Op frame) : s.instr.signature.Params := s.val.params
+abbrev Op.inps {frame : Frame} (s : Op frame) : List (Slot frame) := s.val.inps
+abbrev Op.outs {frame : Frame} (s : Op frame) : List (Slot frame) := s.val.outs
 
 
 def Frame.gather {frame : Frame} {α : Type} (contents : Vector α frame.vars.length)
@@ -918,12 +918,12 @@ theorem Inventory.describes_scatter
       values.tail (Inventory.describes_set inventory regs head values[0] hDescribes)
 
 
-theorem Stmt.outs_length {frame : Frame} (s : Stmt frame) :
+theorem Op.outs_length {frame : Frame} (s : Op frame) :
     (s.instr.signature.outs s.params).length = s.outs.length := by
   simpa using (congrArg List.length s.property.same_outs).symm
 
 
-theorem Stmt.outs_fit {frame : Frame} (s : Stmt frame)
+theorem Op.outs_fit {frame : Frame} (s : Op frame)
   (outs : Vector Register (s.instr.signature.outs s.params).length)
   (hOutTypes : SameTypes (s.instr.signature.outs s.params) outs)
 : ∀ i : Fin s.outs.length,
@@ -942,12 +942,12 @@ theorem Stmt.outs_fit {frame : Frame} (s : Stmt frame)
   simpa [hMapElemEq.symm.trans hMap] using hFit
 
 
-theorem Stmt.inps_length {frame : Frame} (s : Stmt frame) :
+theorem Op.inps_length {frame : Frame} (s : Op frame) :
     s.inps.length = (s.instr.signature.inps s.params).length := by
   simpa using congrArg List.length s.property.same_inps
 
 
-theorem Stmt.inps_fit {frame : Frame} (s : Stmt frame)
+theorem Op.inps_fit {frame : Frame} (s : Op frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : SameTypes (s.instr.signature.inps s.params) ((Frame.gather regs s.inps).cast s.inps_length)
@@ -972,8 +972,8 @@ theorem Stmt.inps_fit {frame : Frame} (s : Stmt frame)
   simpa [hMap.symm.trans hMapElemEq] using hFits
 
 
-def Stmt.plan
-  (e : Endian) {frame : Frame} (s : Stmt frame)
+def Op.plan
+  (e : Endian) {frame : Frame} (s : Op frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } := do
@@ -986,7 +986,7 @@ def Stmt.plan
     Frame.scatter_sameTypes regs s.outs outs hTypes hOutsFit⟩
 
 
-abbrev Body (frame : Frame) : Type := List (Stmt frame)
+abbrev Body (frame : Frame) : Type := List (Op frame)
 
 
 def plan
@@ -1029,7 +1029,7 @@ theorem Body.ahalts_nil
 
 theorem Body.ahalts_cons
   (e : Endian) {frame : Frame} (P R : Frame.Assert frame)
-  (s : Stmt frame) (body : Body frame)
+  (s : Op frame) (body : Body frame)
 :
   Body.AHalts e P [s] →
   Body.Triple e P [s] R →
@@ -1082,7 +1082,7 @@ theorem Body.triple_nil
 
 theorem Body.triple_cons
   (e : Endian) {frame : Frame} (P R Q : Frame.Assert frame)
-  (s : Stmt frame) (body : Body frame)
+  (s : Op frame) (body : Body frame)
 :
   Body.Triple e P [s] R →
   Body.Triple e R body Q →
@@ -1136,7 +1136,7 @@ def Fn := { f : Fn.Raw // f.WF }
 abbrev Fn.frame (f : Fn) : Frame := f.val.frame
 abbrev Fn.body (f : Fn) : Body f.frame := f.val.body
 
-def Fn.outputNames (f : Fn) (stmt : Stmt f.frame) : List (Option String) :=
+def Fn.outputNames (f : Fn) (stmt : Op f.frame) : List (Option String) :=
   stmt.outs.map fun slot => f.val.legend[slot]
 
 
@@ -1617,7 +1617,7 @@ theorem Register.icarry_holds
 
 
 theorem Body.ahalts_pure
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame) (stmt : Stmt frame)
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame) (stmt : Op frame)
   (hPure : ∀ inps hInpTypes, ∃ outs,
     Instruction.plan e stmt.instr stmt.params stmt.property.valid_params inps hInpTypes = pure outs)
 :
@@ -1627,7 +1627,7 @@ theorem Body.ahalts_pure
   obtain ⟨outs, hOuts⟩ := hPure _ (stmt.inps_fit regs hTypes)
   have hRun : (plan e [stmt] regs hTypes).run st oracle
       = (.ok (Frame.scatter regs stmt.outs (outs.val.cast stmt.outs_length)), st, oracle) := by
-    simp only [plan, Stmt.plan, VM.run_bind, hOuts]
+    simp only [plan, Op.plan, VM.run_bind, hOuts]
     rfl
   exact ⟨_, st, oracle, hRun⟩
 
@@ -1637,7 +1637,7 @@ theorem Body.triple_pure_inventory
   {Q : Frame.Assert frame}
   {rest : Body frame}
   {inventory : Inventory frame}
-  {stmt : Stmt frame}
+  {stmt : Op frame}
   (outs : List (Slot frame))
   (results : Vector Register outs.length)
   (hRun : ∀ regs hTypes st oracle, inventory.Describes regs →
@@ -1666,7 +1666,7 @@ theorem Body.triple_binary_inventory
   {Q : Frame.Assert frame}
   {rest : Body frame}
   {inventory : Inventory frame}
-  {stmt : Stmt frame}
+  {stmt : Op frame}
   {first second : Slot frame}
   {outs : List (Slot frame)}
   {firstTy secondTy : Ty}
@@ -1708,7 +1708,7 @@ theorem Body.triple_binary_inventory
 theorem plan_copy
   (e : Endian) {frame : Frame}
   (t : Ty) (source target : Slot frame)
-  (hwf : (⟨.copy, t, [source], [target]⟩ : Stmt.Raw frame).WF)
+  (hwf : (⟨.copy, t, [source], [target]⟩ : Op.Raw frame).WF)
   (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
   (st : State) (oracle : Oracle)
 :
@@ -1745,7 +1745,7 @@ theorem Body.triple_copy_inventory
   {Q : Frame.Assert frame}
   {rest : Body frame}
   {inventory : Inventory frame}
-  {stmt : Stmt frame}
+  {stmt : Op frame}
   {t : Ty}
   {source target : Slot frame}
   (hCopy : stmt.val = ⟨.copy, t, [source], [target]⟩)
@@ -1786,7 +1786,7 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | throwError "step_next: no function in the goal"
   let_expr List.cons _ stmt _ := (← whnf body)
     | throwError "step_next: no instructions left, use step_finalize"
-  let some instr := (← whnf (mkApp2 (mkConst ``Stmt.instr) frame stmt)).constName?
+  let some instr := (← whnf (mkApp2 (mkConst ``Op.instr) frame stmt)).constName?
     | throwError "step_next: cannot read the instruction"
   let names ← reduce (← mkAppM ``Fn.outputNames #[leave.getArg! 0, stmt])
   let some (_, entries) := names.listLit?
