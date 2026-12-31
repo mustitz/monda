@@ -42,6 +42,14 @@ def relationTerm : Lean.TSyntax `relation → Lean.MacroM (Lean.TSyntax `term)
   | _              => Lean.Macro.throwUnsupported
 
 
+open Lean in
+def bodyTerm : TSyntax `term → MacroM (TSyntax `term)
+  | `([$stmts,*]) => do
+    stmts.getElems.foldrM (init := ← `(Body.nil)) fun stmt rest =>
+      `(Body.cons $stmt $rest)
+  | body => return body
+
+
 syntax "#if " cell relation num " then " term " else " term : term
 
 macro_rules
@@ -50,6 +58,8 @@ macro_rules
       Lean.Macro.throwErrorAt number "condition can only compare with 0"
     let slot ← cellSlot cell
     let relation ← relationTerm relation
+    let thenBody ← bodyTerm thenBody
+    let elseBody ← bodyTerm elseBody
     `(Stmt.ite $slot (by decide) $relation $thenBody $elseBody)
 
 
@@ -87,6 +97,7 @@ elab_rules : term
         logErrorAt entry m!"duplicate name in legend"
       legend := legend.push name
     let body : TSyntax `term := ⟨← resolveCellNames legend body⟩
+    let body ← liftMacroM (bodyTerm body)
     elabTerm (← `(({ frame := $frame, legend := #v[$entries,*], body := $body } : Fn))) none
 
 
@@ -166,7 +177,7 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | throwError "step_next: the goal is not a body triple"
   let_expr Fn.frame function := frame
     | throwError "step_next: no function in the goal"
-  let_expr List.cons _ stmt _ := (← whnf body)
+  let_expr Body.cons _ stmt _ := (← whnf body)
     | throwError "step_next: no instructions left, use step_finalize"
   let_expr Stmt.op _ op := (← whnf stmt)
     | throwError "step_next: the next statement is not an instruction"
@@ -245,7 +256,7 @@ open Lean Meta Elab Tactic in
 def readNextIf : TacticM NextIf := do
   let_expr Body.Triple _ frame pre body _ := (← whnfCore (← getMainTarget))
     | throwError "step_if: the goal is not a body triple"
-  let_expr List.cons _ stmt rest := (← whnf body)
+  let_expr Body.cons _ stmt rest := (← whnf body)
     | throwError "step_if: no instructions left, use step_finalize"
   let_expr Stmt.ite _ slot _ _ _ _ := (← whnf stmt)
     | throwError "step_if: the next statement is not #if"
@@ -327,7 +338,7 @@ def buildKnown
 open Lean Meta Elab Tactic in
 elab "step_if" : tactic => withMainContext do
   let nextIf ← readNextIf
-  let_expr List.nil _ := (← whnf nextIf.rest)
+  let_expr Body.nil _ := (← whnf nextIf.rest)
     | throwError "step_if: there is code after #if, use step_if with"
   let hNumber := nextIf.hNumber
   evalTactic (← `(tactic| (

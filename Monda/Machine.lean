@@ -1052,13 +1052,24 @@ instance (relation : Relation) (number : Int) : Decidable (relation.Accepts numb
   | .ge => inferInstanceAs (Decidable (number ≥ 0))
 
 
+mutual
+
 inductive Stmt (frame : Frame) where
   | op (op : Op frame)
   | ite (slot : Slot frame) (hNumeric : frame.vars[slot].f ≠ .raw)
-      (relation : Relation) (thenBody elseBody : List (Stmt frame))
+      (relation : Relation) (thenBody elseBody : Body frame)
 
 
-abbrev Body (frame : Frame) : Type := List (Stmt frame)
+inductive Body (frame : Frame) where
+  | nil
+  | cons (stmt : Stmt frame) (rest : Body frame)
+
+end
+
+
+local infixr:67 " :: " => Body.cons
+local notation "[" "]" => Body.nil
+local notation "[" stmt "]" => Body.cons stmt Body.nil
 
 
 mutual
