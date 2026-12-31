@@ -496,6 +496,12 @@ def TWord.usub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord 1 :=
 def TWord.isub {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord 1 :=
   TWord.ripple CWord.isub w₁ w₂
 
+def TWord.ucarry {n : Nat} [NeZero n] (word : TWord n) (carry : TWord 1) : TWord n × TWord 1 :=
+  TWord.flood CWord.ucarry word carry
+
+def TWord.icarry {n : Nat} [NeZero n] (word : TWord n) (carry : TWord 1) : TWord n × TWord 1 :=
+  TWord.flood CWord.icarry word carry
+
 def TWord.ucmp {n : Nat} (w₁ w₂ : TWord n) : TWord 1 :=
   TWord.trump CWord.ucmp w₁ w₂
 
