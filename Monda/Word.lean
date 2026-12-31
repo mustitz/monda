@@ -304,6 +304,30 @@ theorem TWord.ripple_clean
   have hSum := (Taint.ripple_isClean _ _).mpr ⟨hClean₁, hClean₂⟩
   exact ⟨hSum, by simp only [TWord.ripple, hSum]; simp [Taint.isClean]⟩
 
+def TWord.flood {n : Nat}
+  (op : CWord n → CByte → CWord n × CByte)
+  (word : TWord n) (carry : TWord 1)
+: TWord n × TWord 1 :=
+  let result := op word.values carry.values[0]
+  let taint := Taint.ripple word.poisoned (Vector.replicate n carry.poisoned[0])
+  (⟨result.1, taint⟩, ⟨#v[result.2], #v[!taint.isClean]⟩)
+
+theorem TWord.flood_clean
+  {n : Nat}
+  (op : CWord n → CByte → CWord n × CByte)
+  {word : TWord n} {carry : TWord 1}
+  (hCleanWord : word.poisoned.isClean)
+  (hCleanCarry : carry.poisoned.isClean)
+:
+  (TWord.flood op word carry).1.poisoned.isClean ∧
+  (TWord.flood op word carry).2.poisoned.isClean
+:= by
+  simp [Taint.isClean] at hCleanCarry
+  have hCleanReplicate : Taint.isClean (Vector.replicate n carry.poisoned[0]) := by
+    simp [Taint.isClean, hCleanCarry]
+  have hSum := (Taint.ripple_isClean _ _).mpr ⟨hCleanWord, hCleanReplicate⟩
+  exact ⟨hSum, by simp only [TWord.flood, hSum]; simp [Taint.isClean]⟩
+
 def TWord.isTrumped {n : Nat} (w₁ w₂ : TWord n) : Bool :=
   decide (∀ i : Fin n, w₁.poisoned[i] ∨ w₂.poisoned[i] →
     ∃ j : Fin n, i < j
