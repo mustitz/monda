@@ -1972,12 +1972,22 @@ elab "step_next" : tactic => withMainContext do
       compute_inventory)))
   | _ => throwError "step_next: no rule for {instr}"
 
-macro "step_if" : tactic => `(tactic| (
-  refine Body.triple_ite_inventory _ rfl
-    (by first
-      | exact Register.HoldsInt.toInt_eq (by assumption)
-      | exact Register.HoldsNat.toInt_eq (by assumption))
-    (fun hCondition => ?_) (fun hCondition => ?_)
-  <;> simp only [Relation.Accepts] at hCondition))
+open Lean Meta Elab Tactic in
+elab "step_if" : tactic => withMainContext do
+  let_expr Body.Triple _ _ _ body _ := (← whnfCore (← getMainTarget))
+    | throwError "step_if: the goal is not a body triple"
+  let_expr List.cons _ stmt rest := (← whnf body)
+    | throwError "step_if: no instructions left, use step_finalize"
+  let_expr Stmt.ite _ _ _ _ _ _ := (← whnf stmt)
+    | throwError "step_if: the next statement is not #if"
+  let_expr List.nil _ := (← whnf rest)
+    | throwError "step_if: there is code after #if"
+  evalTactic (← `(tactic| (
+    refine Body.triple_ite_inventory _ rfl
+      (by first
+        | exact Register.HoldsInt.toInt_eq (by assumption)
+        | exact Register.HoldsNat.toInt_eq (by assumption))
+      (fun hCondition => ?_) (fun hCondition => ?_)
+    <;> simp only [Relation.Accepts] at hCondition)))
 
 end Monda
