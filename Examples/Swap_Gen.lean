@@ -45,7 +45,6 @@ theorem swap_i32_spec
   step_next
   step_next
   step_finalize
-  all_goals try refine Register.HoldsInt.of_eq (by assumption) ?_
   all_goals omega
 
 

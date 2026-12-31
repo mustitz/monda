@@ -1330,6 +1330,7 @@ macro "step_finalize" : tactic => `(tactic| (
   intro rets st
   and_intros
   all_goals try refine Register.HoldsNat.of_eq (by assumption) ?_
+  all_goals try refine Register.HoldsInt.of_eq (by assumption) ?_
   all_goals (try clear st; try clear rets)))
 
 
