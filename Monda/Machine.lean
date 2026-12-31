@@ -1907,6 +1907,42 @@ theorem Body.triple_ite_inventory
   · rw [if_neg hAccepts] at hrun
     exact hElse hAccepts regs hTypes st oracle hDescribes regs' st' oracle' hrun
 
+theorem Body.triple_ite_rest_inventory
+  (e : Endian)
+  {frame : Frame}
+  {Q : Frame.Assert frame}
+  {rest : Body frame}
+  {inventory : Inventory frame}
+  {slot : Slot frame}
+  {hNumeric : frame.vars[slot].f ≠ .raw}
+  {relation : Relation}
+  {thenBody elseBody : Body frame}
+  {condition : Register}
+  {number : Int}
+  (Known : Inventory frame → Prop)
+  (hCondition : inventory[slot] = some condition)
+  (hNumber : ∀ hNotRaw, condition.toInt hNotRaw = number)
+  (hThen : relation.Accepts number →
+    Body.Triple e (fun regs _ => inventory.Describes regs) thenBody
+      (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs))
+  (hElse : ¬ relation.Accepts number →
+    Body.Triple e (fun regs _ => inventory.Describes regs) elseBody
+      (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs))
+  (hRest : ∀ inventory₁, Known inventory₁ →
+    Body.Triple e (fun regs _ => inventory₁.Describes regs) rest Q)
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs)
+    (.ite slot hNumeric relation thenBody elseBody :: rest) Q
+:= by
+  refine Body.triple_cons e _
+    (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs)
+    Q _ rest ?hIf ?hRest
+  case hIf =>
+    exact Body.triple_ite_inventory e hCondition hNumber hThen hElse
+  case hRest =>
+    intro regs hTypes st oracle ⟨inventory₁, hKnown, hDescribes⟩ regs' st' oracle' hrun
+    exact hRest inventory₁ hKnown regs hTypes st oracle hDescribes regs' st' oracle' hrun
+
 open Lean Elab Tactic in
 def factIdents (cellName : Option String) (fallback : String)
 : TacticM (Ident × Ident × Ident) := do
