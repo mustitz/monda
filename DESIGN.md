@@ -14,12 +14,18 @@ They have their own AST, semantics and primitives on top of MuVM.
 
 - Structured AST: `loop`, `ite`, no goto
 - No `Lang` parameter: there is one MuVM
-- `Instruction` is a single type: machine operations and control flow.
-  The arity of each operation is fixed in its constructor.
+- `Instruction` is a machine operation, its `Signature` gives the types of inputs and outputs.
+- `Op` is an instruction with its parameters and cells, checked against the signature.
+- `Stmt` is an `Op` or an `ite`, a body is a list of `Stmt`.
+- `ite` compares one cell with zero: `=`, `<`, `>`, `≤` or `≥`.
+  Its branches are bodies over the same frame.
+  A `raw` cell is not allowed in the condition.
+  In `#fn` it is written `#if %cell < 0 then [...] else [...]`.
+  Poison in the condition does not stop the machine, the proof rules do not let it through.
 - Execution is `plan`, a function in the `VM` monad: `ExceptT Stop` over `StateM (State × Oracle)`.
 `Fn.plan` puts the arguments into the frame, runs the body with `plan` and takes the results out.
 - Variables are numbered: `Fin q`
-- Cells may have names: `legend` in `Fn.Raw`, one optional name per variable.
+- Cells may have names: `legend` in `Fn`, one optional name per variable.
   Names do not affect semantics.
   `#fn` resolves `%name` to a number at compile time; `#inst` alone accepts numbers only.
 - A literal is a `Register`.
@@ -90,8 +96,20 @@ They have their own AST, semantics and primitives on top of MuVM.
   `copy` makes no new values.
   Its output cell gets what is known about the input.
   Every instruction with semantics in `plan` is supported.
-- `step_finalize` leaves a function.
-  Each `Holds` in the postcondition becomes an equality of numbers.
+- `step_if` splits a proof into the two branches of an `ite`.
+  The number in the condition must be known.
+  Without `with` the `ite` must be the last statement, each branch proves the postcondition.
+- `step_if with fact` is for an `ite` followed by code.
+  It leaves three goals: the two branches and the code after the `ite`.
+  Both branches prove the fact, the code after the `ite` is proved once from it.
+  A cell written by a branch and mentioned in the fact holds a new number.
+  A cell written by a branch and not mentioned is unknown after the `ite`.
+  Cells that no branch writes stay as they were.
+  The fact cannot mention a `raw` cell.
+  The range of a new number is not derived.
+- `step_finalize` finishes a function or a branch.
+  In a function each `Holds` in the postcondition becomes an equality of numbers.
+  In a branch only the fact from `with` is left to prove.
 - The triple of a function is partial: every finished run satisfies the postcondition.
   Termination is a separate statement, `AHalts`.
   `correct` follows from the triple alone, `total` needs both.
@@ -127,14 +145,13 @@ They have their own AST, semantics and primitives on top of MuVM.
   - the full old text is in git history: `DESIGN.md` before this commit
 - The Monda instance in `Basic.lean`: `MondaVar`, `MondaHeap`, `isNull`
 - `call`
-- The condition type of `ite`
 - Polymorphic functions
 
 ### Not migrated
 
 - Rules `add`, `allocOk`, `allocNull`, `load`, `store` → `plan`
-- Control flow `ite`, `loop`, `brk`, `cont` with the loop depth index.
-  Target: the new `Instruction` and `plan`.
+- Control flow `loop`, `brk`, `cont` with the loop depth index.
+  Target: the new `Stmt` and `plan`.
 - `Outcome.exitLoop`, rules `loopExit`/`loopAgain`
 - Rules `consNormal`/`consAbrupt` → `plan`
 - `natAdd` and `natAdd_spec` in `Examples/` → after `double`
