@@ -2085,6 +2085,30 @@ def readNextIf : TacticM NextIf := do
   return { rest, hNumber := ← Term.exprToSyntax hNumber }
 
 
+structure WrittenCell where
+  slot      : Nat
+  name      : Option String
+  mentioned : Bool
+
+
+open Lean Meta Elab Tactic in
+def readWrittenCells (frame stmt : Expr) (fact : Lean.Term) : TacticM (List WrittenCell) := do
+  let mut cells : List WrittenCell := []
+  for slot in ← readEntries (← mkAppM ``Stmt.outs #[stmt]) do
+    let_expr Fin.mk _ number _ := slot
+      | throwError "step_if: cannot read a cell written by #if"
+    let .lit (.natVal number) := (← whnf number)
+      | throwError "step_if: cannot read a cell written by #if"
+    if cells.any (·.slot == number) then
+      continue
+    let name ← readCellName frame slot
+    let (_, factNumber, _) ← factIdents name "cell"
+    let mention := fact.raw.find? fun part =>
+      part.isIdent && part.getId.getRoot == factNumber.getId
+    cells := cells ++ [{ slot := number, name, mentioned := mention.isSome }]
+  return cells
+
+
 open Lean Meta Elab Tactic in
 elab "step_if" : tactic => withMainContext do
   let nextIf ← readNextIf
