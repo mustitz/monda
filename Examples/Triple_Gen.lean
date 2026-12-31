@@ -45,11 +45,9 @@ theorem triple_u32_ahalts
 := by
   apply Fn.ahalts_of_body
   exact Body.ahalts_cons e _ (fun _ _ => True) _ _
-    (Body.ahalts_uadd e _ .b4 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩
-      (by decide))
+    (Body.ahalts_pure e _ _ (fun _ _ => ⟨_, rfl⟩))
     (fun regs hTypes st oracle hP regs' st' oracle' hrun => trivial)
-    (Body.ahalts_uadd e _ .b4 ⟨2, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨4, by decide⟩
-      (by decide))
+    (Body.ahalts_pure e _ _ (fun _ _ => ⟨_, rfl⟩))
 
 theorem triple_u32_total
   (e : Endian) (st : State) (oracle : Oracle) (a : Register) (a' : Nat)

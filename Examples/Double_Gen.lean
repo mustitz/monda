@@ -40,8 +40,7 @@ theorem double_u32_ahalts
   Fn.AHalts e double_u32 (double_u32_pre a a')
 := by
   apply Fn.ahalts_of_body
-  apply Body.ahalts_uadd e _ .b4 ⟨0, by decide⟩ ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩
-    (by decide)
+  apply Body.ahalts_pure e _ _ (fun _ _ => ⟨_, rfl⟩)
 
 theorem double_u32_total
   (e : Endian) (st : State) (oracle : Oracle) (a : Register) (a' : Nat)

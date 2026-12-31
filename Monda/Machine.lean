@@ -1568,73 +1568,20 @@ theorem plan_isub
 := rfl
 
 
-theorem Body.ahalts_uadd
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (w : Width) (first second sum overflow : Slot frame)
-  (hwf : (⟨.uadd, w, [first, second], [sum, overflow]⟩ : Stmt.Raw frame).WF)
+theorem Body.ahalts_pure
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame) (stmt : Stmt frame)
+  (hPure : ∀ inps hInpTypes, ∃ outs,
+    Instruction.plan e stmt.instr stmt.params stmt.property.valid_params inps hInpTypes = pure outs)
 :
-  Body.AHalts e P [⟨⟨.uadd, w, [first, second], [sum, overflow]⟩, hwf⟩]
+  Body.AHalts e P [stmt]
 := by
   intro regs hTypes st oracle hP
-  have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.arithmetic] at hInputs
-  have hTypeFirst : regs[first].ty = .unsigned w := by
-    rw [(hTypes first).same_ty]; simpa using hInputs.1
-  have hTypeSecond : regs[second].ty = .unsigned w := by
-    rw [(hTypes second).same_ty]; simpa using hInputs.2
-  exact ⟨_, st, oracle,
-    plan_uadd e w first second sum overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
-
-theorem Body.ahalts_iadd
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (w : Width) (first second sum overflow : Slot frame)
-  (hwf : (⟨.iadd, w, [first, second], [sum, overflow]⟩ : Stmt.Raw frame).WF)
-:
-  Body.AHalts e P [⟨⟨.iadd, w, [first, second], [sum, overflow]⟩, hwf⟩]
-:= by
-  intro regs hTypes st oracle hP
-  have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.arithmetic] at hInputs
-  have hTypeFirst : regs[first].ty = .signed w := by
-    rw [(hTypes first).same_ty]; simpa using hInputs.1
-  have hTypeSecond : regs[second].ty = .signed w := by
-    rw [(hTypes second).same_ty]; simpa using hInputs.2
-  exact ⟨_, st, oracle,
-    plan_iadd e w first second sum overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
-
-theorem Body.ahalts_usub
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (w : Width) (first second difference overflow : Slot frame)
-  (hwf : (⟨.usub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
-:
-  Body.AHalts e P [⟨⟨.usub, w, [first, second], [difference, overflow]⟩, hwf⟩]
-:= by
-  intro regs hTypes st oracle hP
-  have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.arithmetic] at hInputs
-  have hTypeFirst : regs[first].ty = .unsigned w := by
-    rw [(hTypes first).same_ty]; simpa using hInputs.1
-  have hTypeSecond : regs[second].ty = .unsigned w := by
-    rw [(hTypes second).same_ty]; simpa using hInputs.2
-  exact ⟨_, st, oracle,
-    plan_usub e w first second difference overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
-
-theorem Body.ahalts_isub
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame)
-  (w : Width) (first second difference overflow : Slot frame)
-  (hwf : (⟨.isub, w, [first, second], [difference, overflow]⟩ : Stmt.Raw frame).WF)
-:
-  Body.AHalts e P [⟨⟨.isub, w, [first, second], [difference, overflow]⟩, hwf⟩]
-:= by
-  intro regs hTypes st oracle hP
-  have hInputs := hwf.same_inps
-  simp [Instruction.signature, Signature.arithmetic] at hInputs
-  have hTypeFirst : regs[first].ty = .signed w := by
-    rw [(hTypes first).same_ty]; simpa using hInputs.1
-  have hTypeSecond : regs[second].ty = .signed w := by
-    rw [(hTypes second).same_ty]; simpa using hInputs.2
-  exact ⟨_, st, oracle,
-    plan_isub e w first second difference overflow hwf regs hTypes hTypeFirst hTypeSecond st oracle⟩
+  obtain ⟨outs, hOuts⟩ := hPure _ (stmt.inps_fit regs hTypes)
+  have hRun : (plan e [stmt] regs hTypes).run st oracle
+      = (.ok (Frame.scatter regs stmt.outs (outs.val.cast stmt.outs_length)), st, oracle) := by
+    simp only [plan, Stmt.plan, VM.run_bind, hOuts]
+    rfl
+  exact ⟨_, st, oracle, hRun⟩
 
 theorem Body.triple_pure_inventory
   (e : Endian)
