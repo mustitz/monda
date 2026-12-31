@@ -1089,6 +1089,24 @@ termination_by structural body
 end
 
 
+mutual
+
+def Stmt.outs {frame : Frame} (stmt : Stmt frame) : List (Slot frame) :=
+  match stmt with
+  | .op operation => operation.outs
+  | .ite _ _ _ thenBody elseBody => Body.outs thenBody ++ Body.outs elseBody
+termination_by structural stmt
+
+
+def Body.outs {frame : Frame} (body : Body frame) : List (Slot frame) :=
+  match body with
+  | [] => []
+  | stmt :: rest => stmt.outs ++ Body.outs rest
+termination_by structural body
+
+end
+
+
 def Body.Triple
   (e : Endian) {frame : Frame}
   (P : Frame.Assert frame) (body : Body frame) (Q : Frame.Assert frame)
