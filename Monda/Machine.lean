@@ -380,6 +380,20 @@ def Register.isub
   Register.apply (.signed w) (.signed w) (.signed w) TWord.isub r₁ r₂ hTy₁ hTy₂
 
 
+def Register.ucarry
+  (w : Width) (word carry : Register)
+  (hWordTy : word.ty = .unsigned w) (hCarryTy : carry.ty = .i8)
+: Vector Register 2 :=
+  Register.apply (.unsigned w) .i8 (.unsigned w) TWord.ucarry word carry hWordTy hCarryTy
+
+
+def Register.icarry
+  (w : Width) (word carry : Register)
+  (hWordTy : word.ty = .signed w) (hCarryTy : carry.ty = .i8)
+: Vector Register 2 :=
+  Register.apply (.signed w) .i8 (.signed w) TWord.icarry word carry hWordTy hCarryTy
+
+
 /-- One allocated block of memory: an array of grains. An unwritten
 grain is poison. -/
 
