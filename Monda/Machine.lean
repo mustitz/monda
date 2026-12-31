@@ -318,38 +318,38 @@ def Register.apply
   (op : TWord firstTy.w.size → TWord secondTy.w.size → TWord resultTy.w.size × TWord 1)
   (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = firstTy) (hTy₂ : r₂.ty = secondTy)
-: Register × Register :=
+: Vector Register 2 :=
   let word₁ : TWord firstTy.w.size := hTy₁ ▸ r₁.word
   let word₂ : TWord secondTy.w.size := hTy₂ ▸ r₂.word
   let result := op word₁ word₂
-  (⟨resultTy, result.1⟩, ⟨.i8, result.2⟩)
+  #v[⟨resultTy, result.1⟩, ⟨.i8, result.2⟩]
 
 
 def Register.uadd
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .unsigned w) (hTy₂ : r₂.ty = .unsigned w)
-: Register × Register :=
+: Vector Register 2 :=
   Register.apply (.unsigned w) (.unsigned w) (.unsigned w) TWord.uadd r₁ r₂ hTy₁ hTy₂
 
 
 def Register.iadd
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .signed w) (hTy₂ : r₂.ty = .signed w)
-: Register × Register :=
+: Vector Register 2 :=
   Register.apply (.signed w) (.signed w) (.signed w) TWord.iadd r₁ r₂ hTy₁ hTy₂
 
 
 def Register.usub
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .unsigned w) (hTy₂ : r₂.ty = .unsigned w)
-: Register × Register :=
+: Vector Register 2 :=
   Register.apply (.unsigned w) (.unsigned w) (.unsigned w) TWord.usub r₁ r₂ hTy₁ hTy₂
 
 
 def Register.isub
   (w : Width) (r₁ r₂ : Register)
   (hTy₁ : r₁.ty = .signed w) (hTy₂ : r₂.ty = .signed w)
-: Register × Register :=
+: Vector Register 2 :=
   Register.apply (.signed w) (.signed w) (.signed w) TWord.isub r₁ r₂ hTy₁ hTy₂
 
 
@@ -665,10 +665,9 @@ def Instruction.plan.apply
 : VM { outs : Vector Register 2 // SameTypes [resultTy, .i8] outs } :=
   let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
   let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
-  let result  := Register.apply firstTy secondTy resultTy op inps[0] inps[1] hFirst hSecond
-  have hOutTypes : SameTypes [resultTy, .i8] #v[result.1, result.2] :=
-    SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
-  pure ⟨#v[result.1, result.2], hOutTypes⟩
+  let results := Register.apply firstTy secondTy resultTy op inps[0] inps[1] hFirst hSecond
+  have hOutTypes : SameTypes [resultTy, .i8] results := SameTypes.pair ⟨rfl⟩ ⟨rfl⟩
+  pure ⟨results, hOutTypes⟩
 
 
 def Instruction.plan (_e : Endian)
@@ -1401,8 +1400,8 @@ theorem Register.uadd_holds
 :
   let result := Register.uadd w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
   ∃ sum overflow,
-    result.1.HoldsNat (.unsigned w) sum
-    ∧ result.2.HoldsInt .i8 overflow
+    result[0].HoldsNat (.unsigned w) sum
+    ∧ result[1].HoldsInt .i8 overflow
     ∧ (a : Int) + b = sum + (256 ^ w.size : Nat) * overflow
     ∧ sum < 256 ^ w.size
     ∧ -1 ≤ overflow
@@ -1429,8 +1428,8 @@ theorem Register.iadd_holds
 :
   let result := Register.iadd w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
   ∃ sum overflow,
-    result.1.HoldsInt (.signed w) sum
-    ∧ result.2.HoldsInt .i8 overflow
+    result[0].HoldsInt (.signed w) sum
+    ∧ result[1].HoldsInt .i8 overflow
     ∧ a + b = sum + (256 ^ w.size : Nat) * overflow
     ∧ CWord.minInt w.size ≤ sum
     ∧ sum ≤ CWord.maxInt w.size
@@ -1458,8 +1457,8 @@ theorem Register.usub_holds
 :
   let result := Register.usub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
   ∃ difference overflow,
-    result.1.HoldsNat (.unsigned w) difference
-    ∧ result.2.HoldsInt .i8 overflow
+    result[0].HoldsNat (.unsigned w) difference
+    ∧ result[1].HoldsInt .i8 overflow
     ∧ (a : Int) - b = difference + (256 ^ w.size : Nat) * overflow
     ∧ difference < 256 ^ w.size
     ∧ -1 ≤ overflow
@@ -1486,8 +1485,8 @@ theorem Register.isub_holds
 :
   let result := Register.isub w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty
   ∃ difference overflow,
-    result.1.HoldsInt (.signed w) difference
-    ∧ result.2.HoldsInt .i8 overflow
+    result[0].HoldsInt (.signed w) difference
+    ∧ result[1].HoldsInt .i8 overflow
     ∧ a - b = difference + (256 ^ w.size : Nat) * overflow
     ∧ CWord.minInt w.size ≤ difference
     ∧ difference ≤ CWord.maxInt w.size
@@ -1622,9 +1621,10 @@ theorem Body.triple_uadd_inventory
   obtain ⟨sum', overflow', hSum, hOverflow, hRel, hBound, hOverflowMin, hOverflowMax⟩ :=
     Register.uadd_holds ha' hb'
   refine Body.triple_pure_inventory e [sum, overflow]
-    #v[(Register.uadd w a b ha'.same_ty hb'.same_ty).1,
-       (Register.uadd w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hBound hOverflowMin hOverflowMax)
+    (Register.uadd w a b ha'.same_ty hb'.same_ty)
+    ?_ (by
+      simp only [Register.uadd, Register.apply]
+      simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hBound hOverflowMin hOverflowMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1667,9 +1667,10 @@ theorem Body.triple_iadd_inventory
   obtain ⟨sum', overflow', hSum, hOverflow, hRel, hMin, hMax, hOverflowMin, hOverflowMax⟩ :=
     Register.iadd_holds ha' hb'
   refine Body.triple_pure_inventory e [sum, overflow]
-    #v[(Register.iadd w a b ha'.same_ty hb'.same_ty).1,
-       (Register.iadd w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
+    (Register.iadd w a b ha'.same_ty hb'.same_ty)
+    ?_ (by
+      simp only [Register.iadd, Register.apply]
+      simpa using hRest _ _ sum' overflow' hSum hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1711,10 +1712,11 @@ theorem Body.triple_usub_inventory
   obtain ⟨difference', overflow', hDifference, hOverflow, hRel, hBound, hOverflowMin, hOverflowMax⟩ :=
     Register.usub_holds ha' hb'
   refine Body.triple_pure_inventory e [difference, overflow]
-    #v[(Register.usub w a b ha'.same_ty hb'.same_ty).1,
-       (Register.usub w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using
-      hRest _ _ difference' overflow' hDifference hOverflow hRel hBound hOverflowMin hOverflowMax)
+    (Register.usub w a b ha'.same_ty hb'.same_ty)
+    ?_ (by
+      simp only [Register.usub, Register.apply]
+      simpa using
+        hRest _ _ difference' overflow' hDifference hOverflow hRel hBound hOverflowMin hOverflowMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
@@ -1757,10 +1759,11 @@ theorem Body.triple_isub_inventory
   obtain ⟨difference', overflow', hDifference, hOverflow, hRel, hMin, hMax, hOverflowMin, hOverflowMax⟩ :=
     Register.isub_holds ha' hb'
   refine Body.triple_pure_inventory e [difference, overflow]
-    #v[(Register.isub w a b ha'.same_ty hb'.same_ty).1,
-       (Register.isub w a b ha'.same_ty hb'.same_ty).2]
-    ?_ (by simpa using
-      hRest _ _ difference' overflow' hDifference hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
+    (Register.isub w a b ha'.same_ty hb'.same_ty)
+    ?_ (by
+      simp only [Register.isub, Register.apply]
+      simpa using
+        hRest _ _ difference' overflow' hDifference hOverflow hRel hMin hMax hOverflowMin hOverflowMax)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
