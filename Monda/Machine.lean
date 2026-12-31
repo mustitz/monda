@@ -1552,6 +1552,42 @@ theorem Body.triple_pure_inventory
     subst hregs
     exact Inventory.describes_scatter inventory regs outs results hDescribes
 
+theorem Body.triple_binary_inventory
+  (e : Endian)
+  {frame : Frame}
+  {Q : Frame.Assert frame}
+  {rest : Body frame}
+  {inventory : Inventory frame}
+  {stmt : Stmt frame}
+  {first second : Slot frame}
+  {outs : List (Slot frame)}
+  {firstTy secondTy : Ty}
+  {a b : Register}
+  (op : (r₁ r₂ : Register) → r₁.ty = firstTy → r₂.ty = secondTy → Vector Register outs.length)
+  (Facts : Vector Register outs.length → Prop)
+  (ha : inventory[first] = some a)
+  (hb : inventory[second] = some b)
+  (hTy₁ : a.ty = firstTy)
+  (hTy₂ : b.ty = secondTy)
+  (hRun : ∀ regs hTypes st oracle
+    (hFirst : regs[first].ty = firstTy) (hSecond : regs[second].ty = secondTy),
+    (plan e [stmt] regs hTypes).run st oracle
+      = (.ok (Frame.scatter regs outs (op regs[first] regs[second] hFirst hSecond)), st, oracle))
+  (hFacts : Facts (op a b hTy₁ hTy₂))
+  (hRest : ∀ results, Facts results →
+    let updated := Frame.scatter inventory outs (results.map some)
+    Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+:= by
+  refine Body.triple_pure_inventory e outs (op a b hTy₁ hTy₂) ?_ (hRest _ hFacts)
+  intro regs hTypes st oracle hDescribes
+  have hEq₁ : regs[first] = a := hDescribes first a ha
+  have hEq₂ : regs[second] = b := hDescribes second b hb
+  subst hEq₁
+  subst hEq₂
+  exact hRun regs hTypes st oracle hTy₁ hTy₂
+
 theorem Body.triple_uadd_inventory
   (e : Endian)
   {frame : Frame}
