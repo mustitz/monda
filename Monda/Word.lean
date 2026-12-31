@@ -554,6 +554,44 @@ theorem CWord.isub_overflow_range
   simp only [CWord.isub]
   exact CWord.ispill_overflow_range _ _ _ _
 
+theorem CWord.toNat_ucarry
+  {n : Nat} [NeZero n] (word : CWord n) (carry : CByte)
+:
+  (word.toNat : Int) + carry.toInt =
+    (CWord.ucarry word carry).1.toNat
+    + (256 ^ n : Nat) * (CWord.ucarry word carry).2.toInt
+:= by
+  simp only [CWord.ucarry]
+  exact CWord.toNat_uspill _ _ _ _
+
+theorem CWord.ucarry_overflow_range
+  {n : Nat} [NeZero n] (word : CWord n) (carry : CByte)
+:
+  -1 ≤ (CWord.ucarry word carry).2.toInt
+  ∧ (CWord.ucarry word carry).2.toInt ≤ 1
+:= by
+  simp only [CWord.ucarry]
+  exact CWord.uspill_overflow_range _ _ _ _
+
+theorem CWord.toInt_icarry
+  {n : Nat} [NeZero n] (word : CWord n) (carry : CByte)
+:
+  word.toInt + carry.toInt =
+    (CWord.icarry word carry).1.toInt
+    + (256 ^ n : Nat) * (CWord.icarry word carry).2.toInt
+:= by
+  simp only [CWord.icarry]
+  exact CWord.toInt_ispill _ _ _ _
+
+theorem CWord.icarry_overflow_range
+  {n : Nat} [NeZero n] (word : CWord n) (carry : CByte)
+:
+  -1 ≤ (CWord.icarry word carry).2.toInt
+  ∧ (CWord.icarry word carry).2.toInt ≤ 1
+:= by
+  simp only [CWord.icarry]
+  exact CWord.ispill_overflow_range _ _ _ _
+
 theorem CWord.toInt_ucmp
   {n : Nat} (w₁ w₂ : CWord n)
 :
