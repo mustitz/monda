@@ -239,6 +239,17 @@ theorem Register.HoldsInt.of_eq
   r.HoldsInt t m
 := hEq ▸ hHolds
 
+theorem Register.HoldsInt.range
+  {r : Register} {t : Ty} {n : Int}
+  (hHolds : r.HoldsInt t n)
+:
+  CWord.minInt t.w.size ≤ n ∧ n ≤ CWord.maxInt t.w.size
+:= by
+  obtain ⟨hTy, _, hValue⟩ := hHolds
+  subst hTy
+  subst hValue
+  exact ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩
+
 
 structure Register.Fits (r : Register) (t : Ty) : Prop where
   same_ty : r.ty = t
