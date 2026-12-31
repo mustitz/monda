@@ -986,7 +986,20 @@ def Op.plan
     Frame.scatter_sameTypes regs s.outs outs hTypes hOutsFit⟩
 
 
-abbrev Body (frame : Frame) : Type := List (Op frame)
+inductive Stmt (frame : Frame) where
+  | op (op : Op frame)
+
+
+def Stmt.plan
+  (e : Endian) {frame : Frame} (stmt : Stmt frame)
+  (regs : Vector Register frame.vars.length)
+  (hTypes : SameTypes frame.vars regs)
+: VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } :=
+  match stmt with
+  | .op operation => operation.plan e regs hTypes
+
+
+abbrev Body (frame : Frame) : Type := List (Stmt frame)
 
 
 def plan
@@ -1029,18 +1042,18 @@ theorem Body.ahalts_nil
 
 theorem Body.ahalts_cons
   (e : Endian) {frame : Frame} (P R : Frame.Assert frame)
-  (s : Op frame) (body : Body frame)
+  (stmt : Stmt frame) (body : Body frame)
 :
-  Body.AHalts e P [s] →
-  Body.Triple e P [s] R →
+  Body.AHalts e P [stmt] →
+  Body.Triple e P [stmt] R →
   Body.AHalts e R body →
-  Body.AHalts e P (s :: body)
+  Body.AHalts e P (stmt :: body)
 := by
   intro hAHalts1 hPR hAHalts2 regs hTypes st oracle hP
-  rcases hStep : (s.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
+  rcases hStep : (stmt.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok regs₁ =>
-    have hSingletonRun : (plan e [s] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
+    have hSingletonRun : (plan e [stmt] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
       rfl
     have hR := hPR regs hTypes st oracle hP regs₁.val st₁ oracle₁ hSingletonRun
@@ -1051,7 +1064,7 @@ theorem Body.ahalts_cons
   | error abort =>
     exfalso
     obtain ⟨regs₁', st₁', oracle₁', hrun1⟩ := hAHalts1 regs hTypes st oracle hP
-    have hErrorRun : (plan e [s] regs hTypes).run st oracle = (.error abort, st₁, oracle₁) := by
+    have hErrorRun : (plan e [stmt] regs hTypes).run st oracle = (.error abort, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
     rw [hErrorRun] at hrun1
     simp at hrun1
@@ -1082,20 +1095,20 @@ theorem Body.triple_nil
 
 theorem Body.triple_cons
   (e : Endian) {frame : Frame} (P R Q : Frame.Assert frame)
-  (s : Op frame) (body : Body frame)
+  (stmt : Stmt frame) (body : Body frame)
 :
-  Body.Triple e P [s] R →
+  Body.Triple e P [stmt] R →
   Body.Triple e R body Q →
-  Body.Triple e P (s :: body) Q
+  Body.Triple e P (stmt :: body) Q
 := by
   intro hPR hRQ regs hTypes st oracle hP regs' st' oracle' hrun
   simp only [plan] at hrun
   rw [VM.run_bind] at hrun
-  rcases hStep : (s.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
+  rcases hStep : (stmt.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok regs₁ =>
     rw [hStep] at hrun
-    have hSingletonRun : (plan e [s] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
+    have hSingletonRun : (plan e [stmt] regs hTypes).run st oracle = (.ok regs₁.val, st₁, oracle₁) := by
       simp only [plan, VM.run_bind, hStep]
       rfl
     have hR := hPR regs hTypes st oracle hP regs₁.val st₁ oracle₁ hSingletonRun
@@ -1122,8 +1135,8 @@ structure Fn where
   legend : Vector (Option String) frame.vars.length
   body   : Body frame
 
-def Fn.outputNames (f : Fn) (stmt : Op f.frame) : List (Option String) :=
-  stmt.outs.map fun slot => f.legend[slot]
+def Fn.outputNames (f : Fn) (op : Op f.frame) : List (Option String) :=
+  op.outs.map fun slot => f.legend[slot]
 
 
 /-- Arguments fill the leading cells; `rets` and `auxs` start as poison,
@@ -1406,7 +1419,7 @@ macro_rules
       | _                      => Lean.Macro.throwUnsupported
     let outs ← outs.mapM cellSlot
     let inps ← inps.mapM cellSlot
-    `(⟨⟨$instr, $p, [$[⟨$inps, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
+    `(Stmt.op ⟨⟨$instr, $p, [$[⟨$inps, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
 
 
 open Lean Elab Term in
@@ -1603,17 +1616,17 @@ theorem Register.icarry_holds
 
 
 theorem Body.ahalts_pure
-  (e : Endian) {frame : Frame} (P : Frame.Assert frame) (stmt : Op frame)
+  (e : Endian) {frame : Frame} (P : Frame.Assert frame) (op : Op frame)
   (hPure : ∀ inps hInpTypes, ∃ outs,
-    Instruction.plan e stmt.instr stmt.params stmt.property.valid_params inps hInpTypes = pure outs)
+    Instruction.plan e op.instr op.params op.property.valid_params inps hInpTypes = pure outs)
 :
-  Body.AHalts e P [stmt]
+  Body.AHalts e P [.op op]
 := by
   intro regs hTypes st oracle hP
-  obtain ⟨outs, hOuts⟩ := hPure _ (stmt.inps_fit regs hTypes)
-  have hRun : (plan e [stmt] regs hTypes).run st oracle
-      = (.ok (Frame.scatter regs stmt.outs (outs.val.cast stmt.outs_length)), st, oracle) := by
-    simp only [plan, Op.plan, VM.run_bind, hOuts]
+  obtain ⟨outs, hOuts⟩ := hPure _ (op.inps_fit regs hTypes)
+  have hRun : (plan e [.op op] regs hTypes).run st oracle
+      = (.ok (Frame.scatter regs op.outs (outs.val.cast op.outs_length)), st, oracle) := by
+    simp only [plan, Stmt.plan, Op.plan, VM.run_bind, hOuts]
     rfl
   exact ⟨_, st, oracle, hRun⟩
 
@@ -1623,17 +1636,17 @@ theorem Body.triple_pure_inventory
   {Q : Frame.Assert frame}
   {rest : Body frame}
   {inventory : Inventory frame}
-  {stmt : Op frame}
+  {op : Op frame}
   (outs : List (Slot frame))
   (results : Vector Register outs.length)
   (hRun : ∀ regs hTypes st oracle, inventory.Describes regs →
-    (plan e [stmt] regs hTypes).run st oracle
+    (plan e [.op op] regs hTypes).run st oracle
       = (.ok (Frame.scatter regs outs results), st, oracle))
   (hRest :
     let updated := Frame.scatter inventory outs (results.map some)
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
 :
-  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+  Body.Triple e (fun regs _ => inventory.Describes regs) (.op op :: rest) Q
 := by
   refine Body.triple_cons e _
     (fun regs' _ => Inventory.Describes (Frame.scatter inventory outs (results.map some)) regs')
@@ -1652,14 +1665,14 @@ theorem Body.triple_binary_inventory
   {Q : Frame.Assert frame}
   {rest : Body frame}
   {inventory : Inventory frame}
-  {stmt : Op frame}
+  {op : Op frame}
   {first second : Slot frame}
   {outs : List (Slot frame)}
   {firstTy secondTy : Ty}
   {a b : Register}
-  (_hInps : stmt.inps = [first, second])
-  (_hOuts : stmt.outs = outs)
-  (op : (r₁ r₂ : Register) → r₁.ty = firstTy → r₂.ty = secondTy → Vector Register outs.length)
+  (_hInps : op.inps = [first, second])
+  (_hOuts : op.outs = outs)
+  (apply : (r₁ r₂ : Register) → r₁.ty = firstTy → r₂.ty = secondTy → Vector Register outs.length)
   (Facts : Vector Register outs.length → Prop)
   (ha : inventory[first] = some a)
   (hb : inventory[second] = some b)
@@ -1667,22 +1680,22 @@ theorem Body.triple_binary_inventory
   (hTy₂ : b.ty = secondTy)
   (hRun : ∀ regs hTypes st oracle
     (hFirst : regs[first].ty = firstTy) (hSecond : regs[second].ty = secondTy),
-    (plan e [stmt] regs hTypes).run st oracle
-      = (.ok (Frame.scatter regs outs (op regs[first] regs[second] hFirst hSecond)), st, oracle))
-  (hFacts : Facts (op a b hTy₁ hTy₂))
+    (plan e [.op op] regs hTypes).run st oracle
+      = (.ok (Frame.scatter regs outs (apply regs[first] regs[second] hFirst hSecond)), st, oracle))
+  (hFacts : Facts (apply a b hTy₁ hTy₂))
   (hRest : ∀ results, Facts results →
     let updated := Frame.scatter inventory outs (Vector.ofFn fun i => some results[i])
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
 :
-  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+  Body.Triple e (fun regs _ => inventory.Describes regs) (.op op :: rest) Q
 := by
-  have hSome : (op a b hTy₁ hTy₂).map some = Vector.ofFn fun i => some (op a b hTy₁ hTy₂)[i]
+  have hSome : (apply a b hTy₁ hTy₂).map some = Vector.ofFn fun i => some (apply a b hTy₁ hTy₂)[i]
   := by
     apply Vector.ext
     intro i hi
     simp
 
-  refine Body.triple_pure_inventory e outs (op a b hTy₁ hTy₂) ?_
+  refine Body.triple_pure_inventory e outs (apply a b hTy₁ hTy₂) ?_
     (by rw [hSome]; exact hRest _ hFacts)
   intro regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
@@ -1698,7 +1711,7 @@ theorem plan_copy
   (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
   (st : State) (oracle : Oracle)
 :
-  (plan e [⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
+  (plan e [.op ⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
     = (.ok (Frame.scatter regs [target] #v[regs[source]]), st, oracle)
 := rfl
 
@@ -1731,17 +1744,17 @@ theorem Body.triple_copy_inventory
   {Q : Frame.Assert frame}
   {rest : Body frame}
   {inventory : Inventory frame}
-  {stmt : Op frame}
+  {op : Op frame}
   {t : Ty}
   {source target : Slot frame}
-  (hCopy : stmt.val = ⟨.copy, t, [source], [target]⟩)
+  (hCopy : op.val = ⟨.copy, t, [source], [target]⟩)
   (hRest :
     let updated := Frame.scatter inventory [target] #v[inventory[source]]
     Body.Triple e (fun regs _ => Inventory.Describes updated regs) rest Q)
 :
-  Body.Triple e (fun regs _ => inventory.Describes regs) (stmt :: rest) Q
+  Body.Triple e (fun regs _ => inventory.Describes regs) (.op op :: rest) Q
 := by
-  obtain ⟨raw, hwf⟩ := stmt
+  obtain ⟨raw, hwf⟩ := op
   subst hCopy
   refine Body.triple_cons e _
     (fun regs' _ => Inventory.Describes (Frame.scatter inventory [target] #v[inventory[source]]) regs')
@@ -1772,9 +1785,11 @@ def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
     | throwError "step_next: no function in the goal"
   let_expr List.cons _ stmt _ := (← whnf body)
     | throwError "step_next: no instructions left, use step_finalize"
-  let some instr := (← whnf (mkApp2 (mkConst ``Op.instr) frame stmt)).constName?
+  let_expr Stmt.op _ op := (← whnf stmt)
+    | throwError "step_next: the next statement is not an instruction"
+  let some instr := (← whnf (mkApp2 (mkConst ``Op.instr) frame op)).constName?
     | throwError "step_next: cannot read the instruction"
-  let names ← reduce (← mkAppM ``Fn.outputNames #[leave.getArg! 0, stmt])
+  let names ← reduce (← mkAppM ``Fn.outputNames #[leave.getArg! 0, op])
   let some (_, entries) := names.listLit?
     | throwError "step_next: cannot read output names"
   return (instr, entries.toArray.map fun
