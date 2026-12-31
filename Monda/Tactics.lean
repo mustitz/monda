@@ -50,6 +50,20 @@ def bodyTerm : TSyntax `term → MacroM (TSyntax `term)
   | body => return body
 
 
+open Lean PrettyPrinter in
+@[app_unexpander Body.nil]
+def unexpandBodyNil : Unexpander
+  | `($(_)) => `([])
+
+
+open Lean PrettyPrinter in
+@[app_unexpander Body.cons]
+def unexpandBodyCons : Unexpander
+  | `($(_) $stmt [])        => `([$stmt])
+  | `($(_) $stmt [$rest,*]) => `([$stmt, $rest,*])
+  | _                       => throw ()
+
+
 syntax "#if " cell relation num " then " term " else " term : term
 
 macro_rules
