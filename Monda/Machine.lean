@@ -1451,16 +1451,18 @@ syntax (name := cellName) "%" ident : cell
 
 syntax "#inst " sepBy(cell, ", ") " := " ident term:max (cell)* : term
 
+def cellSlot : Lean.TSyntax `cell → Lean.MacroM (Lean.TSyntax `term)
+  | `(cell| % $slot:num)   => `(⟨$slot, by decide⟩)
+  | `(cell| % $name:ident) => Lean.Macro.throwErrorAt name "cell names are only allowed inside #fn"
+  | _                      => Lean.Macro.throwUnsupported
+
+
 macro_rules
   | `(#inst $[$outs:cell],* := $i:ident $p $[$inps:cell]*) => do
     let instr := Lean.mkIdentFrom i (`Instruction ++ i.getId)
-    let cellSlot : Lean.TSyntax `cell → Lean.MacroM (Lean.TSyntax `num)
-      | `(cell| % $slot:num)   => pure slot
-      | `(cell| % $name:ident) => Lean.Macro.throwErrorAt name "cell names are only allowed inside #fn"
-      | _                      => Lean.Macro.throwUnsupported
     let outs ← outs.mapM cellSlot
     let inps ← inps.mapM cellSlot
-    `(Stmt.op ⟨⟨$instr, $p, [$[⟨$inps, by decide⟩],*], [$[⟨$outs, by decide⟩],*]⟩, by decide⟩)
+    `(Stmt.op ⟨⟨$instr, $p, [$inps,*], [$outs,*]⟩, by decide⟩)
 
 
 open Lean Elab Term in
