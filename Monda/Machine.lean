@@ -1484,13 +1484,18 @@ theorem Body.triple_nil_known
     (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs)
 := Body.triple_nil e _ _ fun _ _ hDescribes => ⟨inventory, hKnown, hDescribes⟩
 
-macro "step_finalize" : tactic => `(tactic| (
-  apply Body.triple_nil_inventory
-  intro rets st
-  and_intros
-  all_goals try refine Register.HoldsNat.of_eq (by assumption) ?_
-  all_goals try refine Register.HoldsInt.of_eq (by assumption) ?_
-  all_goals (try clear st; try clear rets)))
+macro "step_finalize" : tactic => `(tactic| first
+  | (apply Body.triple_nil_inventory
+     intro rets st
+     and_intros
+     all_goals try refine Register.HoldsNat.of_eq (by assumption) ?_
+     all_goals try refine Register.HoldsInt.of_eq (by assumption) ?_
+     all_goals (try clear st; try clear rets))
+  | (apply Body.triple_nil_known
+     repeat apply Exists.intro
+     refine And.intro rfl ?_
+     repeat refine And.intro (by assumption) ?_
+     and_intros))
 
 
 theorem Fn.total_of_triple_ahalts
