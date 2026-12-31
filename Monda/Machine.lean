@@ -225,6 +225,17 @@ theorem Register.HoldsNat.of_eq
   r.HoldsNat t m
 := hEq ▸ hHolds
 
+theorem Register.HoldsNat.range
+  {r : Register} {t : Ty} {n : Nat}
+  (hHolds : r.HoldsNat t n)
+:
+  n < 256 ^ t.w.size
+:= by
+  obtain ⟨hTy, _, hValue⟩ := hHolds
+  subst hTy
+  subst hValue
+  exact CWord.toNat_lt _
+
 
 structure Register.HoldsInt (r : Register) (t : Ty) (n : Int) : Prop where
   same_ty    : r.ty = t
