@@ -274,6 +274,26 @@ elab "step_next" : tactic => withMainContext do
       compute_inventory)))
   | _ => throwError "step_next: no rule for {instr}"
 
+open Lean Elab Tactic in
+def stepJump (jump : String) (rule : Name) : TacticM Unit := do
+  let rule := mkCIdent rule
+  evalTactic (← `(tactic| refine $rule _ _ _ _ _ ?_))
+    <|> throwError "step_{jump}: the next statement is not #{jump}"
+  evalTactic (← `(tactic| (
+    try dsimp only [Posts.iteration, Fn.posts]
+    first
+      | (refine Body.triple_nil_known _ ?_
+         show Body.Triple _ _ _ _)
+      | skip)))
+
+open Lean Elab Tactic in
+elab "step_break" : tactic => withMainContext do
+  stepJump "break" ``Body.triple_break_nil
+
+open Lean Elab Tactic in
+elab "step_continue" : tactic => withMainContext do
+  stepJump "continue" ``Body.triple_continue_nil
+
 structure NextIf where
   frame     : Lean.Expr
   stmt      : Lean.Expr
