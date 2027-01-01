@@ -35,13 +35,13 @@ theorem double_u32_spec
   omega
 
 theorem double_u32_correct
-  (e : Endian) (st st' : State) (oracle oracle' : Oracle) (a b : Register) (a' : Nat)
+  (e : Endian) (fuel : Nat) (st st' : State) (oracle oracle' : Oracle) (a b : Register) (a' : Nat)
   (hArgTypes : SameTypes double_u32.frame.args #v[a])
 :
   double_u32_pre a a' #v[a] st →
-  (double_u32.plan e #v[a] hArgTypes).run st oracle = (.ok #v[b], st', oracle') →
+  (double_u32.plan e fuel #v[a] hArgTypes).run st oracle = (.ok #v[b], st', oracle') →
   b.HoldsNat .u32 (2 * a')
 := fun hpre hrun =>
-  double_u32_spec e a a' #v[a] hArgTypes st oracle hpre #v[b] st' oracle' hrun
+  double_u32_spec e a a' fuel #v[a] hArgTypes st oracle hpre #v[b] st' oracle' hrun
 
 end Monda
