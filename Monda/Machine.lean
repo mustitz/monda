@@ -1579,6 +1579,18 @@ theorem Fn.triple_of_body
       simp [hStep] at hrun
 
 
+theorem Fn.triple_conseq
+  (e : Endian) (f : Fn) (P P' : f.Pre) (Q Q' : f.Post)
+:
+  (∀ args st, P args st → P' args st) →
+  Fn.Triple e f P' Q' →
+  (∀ rets st, Q' rets st → Q rets st) →
+  Fn.Triple e f P Q
+:= by
+  intro hPP' hTriple hQ'Q fuel args hArgTypes st oracle hP rets st' oracle' hrun
+  exact hQ'Q rets st' (hTriple fuel args hArgTypes st oracle (hPP' args st hP) rets st' oracle' hrun)
+
+
 def Inventory.enter
   (f : Fn)
   (args : Vector Register f.frame.args.length)
