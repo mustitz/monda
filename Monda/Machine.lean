@@ -1142,7 +1142,7 @@ termination_by structural fuel
 mutual
 
 def Stmt.plan
-  (e : Endian) (fuel : Nat) {frame : Frame} {depth : Nat} (stmt : Stmt frame depth)
+  (e : Endian) (fuel : Nat) {frame : Frame} (linkage : Linkage frame) {depth : Nat} (stmt : Stmt frame depth)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : VM (Outcome frame depth) :=
@@ -1153,16 +1153,16 @@ def Stmt.plan
   | .ite slot hNumeric relation thenBody elseBody =>
     let number := regs[slot].toInt (by rw [(hTypes slot).same_ty]; exact hNumeric)
     if relation.Accepts number
-      then plan e fuel thenBody regs hTypes
-      else plan e fuel elseBody regs hTypes
-  | .loop body => planLoop (fun regs hTypes => plan e fuel body regs hTypes) fuel regs hTypes
+      then plan e fuel linkage thenBody regs hTypes
+      else plan e fuel linkage elseBody regs hTypes
+  | .loop body => planLoop (fun regs hTypes => plan e fuel linkage body regs hTypes) fuel regs hTypes
   | Stmt.break target => pure ⟨regs, Exit.break target, hTypes⟩
   | Stmt.continue target => pure ⟨regs, Exit.continue target, hTypes⟩
 termination_by structural stmt
 
 
 def plan
-  (e : Endian) (fuel : Nat) {frame : Frame} {depth : Nat}
+  (e : Endian) (fuel : Nat) {frame : Frame} (linkage : Linkage frame) {depth : Nat}
   (body : Body frame depth)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
@@ -1170,9 +1170,9 @@ def plan
   match body with
   | [] => pure ⟨regs, .finish, hTypes⟩
   | stmt :: rest => do
-    let outcome ← stmt.plan e fuel regs hTypes
+    let outcome ← stmt.plan e fuel linkage regs hTypes
     match outcome.exit with
-    | .finish => plan e fuel rest outcome.regs outcome.same_types
+    | .finish => plan e fuel linkage rest outcome.regs outcome.same_types
     | _ => pure outcome
 termination_by structural body
 
@@ -1180,17 +1180,17 @@ end
 
 
 theorem plan_single
-  (e : Endian) (fuel : Nat) {frame : Frame} {depth : Nat} (stmt : Stmt frame depth)
+  (e : Endian) (fuel : Nat) {frame : Frame} (linkage : Linkage frame) {depth : Nat} (stmt : Stmt frame depth)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 :
-  plan e fuel [stmt] regs hTypes = stmt.plan e fuel regs hTypes
+  plan e fuel linkage [stmt] regs hTypes = stmt.plan e fuel linkage regs hTypes
 := by
   funext p
   obtain ⟨st, oracle⟩ := p
-  show (plan e fuel [stmt] regs hTypes).run st oracle = (stmt.plan e fuel regs hTypes).run st oracle
+  show (plan e fuel linkage [stmt] regs hTypes).run st oracle = (stmt.plan e fuel linkage regs hTypes).run st oracle
   simp only [plan, VM.run_bind]
-  rcases hStep : (stmt.plan e fuel regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
+  rcases hStep : (stmt.plan e fuel linkage regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok outcome =>
     obtain ⟨regs₁, exit, hTypes₁⟩ := outcome
@@ -1295,8 +1295,8 @@ def Body.Triple
   (e : Endian) {frame : Frame} {depth : Nat}
   (P : Frame.Assert frame) (body : Body frame depth) (Q : Posts frame depth)
 : Prop :=
-  ∀ fuel regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
-    (∀ outcome st' oracle', (plan e fuel body regs hTypes).run st oracle = (.ok outcome, st', oracle') →
+  ∀ linkage fuel regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
+    (∀ outcome st' oracle', (plan e fuel linkage body regs hTypes).run st oracle = (.ok outcome, st', oracle') →
       Q.on outcome.exit outcome.regs st')
 
 
@@ -1306,7 +1306,7 @@ theorem Body.triple_nil
   (∀ regs st, P regs st → Q.finish regs st) →
   Body.Triple (depth := depth) e P [] Q
 := by
-  intro hPQ fuel regs hTypes st oracle hP regs' st' oracle' hrun
+  intro hPQ linkage fuel regs hTypes st oracle hP regs' st' oracle' hrun
   simp [plan, VM.run] at hrun
   obtain ⟨rfl, rfl, rfl⟩ := hrun
   exact hPQ regs st hP
@@ -1318,7 +1318,7 @@ theorem Body.triple_break
   (∀ regs st, P regs st → Q.break target regs st) →
   Body.Triple e P (Stmt.break target :: rest) Q
 := by
-  intro hPQ fuel regs hTypes st oracle hP regs' st' oracle' hrun
+  intro hPQ linkage fuel regs hTypes st oracle hP regs' st' oracle' hrun
   simp [plan, Stmt.plan, VM.run] at hrun
   obtain ⟨rfl, rfl, rfl⟩ := hrun
   exact hPQ regs st hP
@@ -1330,7 +1330,7 @@ theorem Body.triple_continue
   (∀ regs st, P regs st → Q.continue target regs st) →
   Body.Triple e P (Stmt.continue target :: rest) Q
 := by
-  intro hPQ fuel regs hTypes st oracle hP regs' st' oracle' hrun
+  intro hPQ linkage fuel regs hTypes st oracle hP regs' st' oracle' hrun
   simp [plan, Stmt.plan, VM.run] at hrun
   obtain ⟨rfl, rfl, rfl⟩ := hrun
   exact hPQ regs st hP
@@ -1342,10 +1342,10 @@ theorem Body.triple_break_nil
   Body.Triple e P [] { Q with finish := Q.break target } →
   Body.Triple e P (Stmt.break target :: rest) Q
 := by
-  intro hBody fuel regs hTypes st oracle hP outcome st' oracle' hrun
+  intro hBody linkage fuel regs hTypes st oracle hP outcome st' oracle' hrun
   simp [plan, Stmt.plan, VM.run] at hrun
   obtain ⟨rfl, rfl, rfl⟩ := hrun
-  exact hBody fuel regs hTypes st oracle hP _ st oracle (by simp [plan, VM.run]; rfl)
+  exact hBody linkage fuel regs hTypes st oracle hP _ st oracle (by simp [plan, VM.run]; rfl)
 
 theorem Body.triple_continue_nil
   (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (Q : Posts frame depth)
@@ -1354,10 +1354,10 @@ theorem Body.triple_continue_nil
   Body.Triple e P [] { Q with finish := Q.continue target } →
   Body.Triple e P (Stmt.continue target :: rest) Q
 := by
-  intro hBody fuel regs hTypes st oracle hP outcome st' oracle' hrun
+  intro hBody linkage fuel regs hTypes st oracle hP outcome st' oracle' hrun
   simp [plan, Stmt.plan, VM.run] at hrun
   obtain ⟨rfl, rfl, rfl⟩ := hrun
-  exact hBody fuel regs hTypes st oracle hP _ st oracle (by simp [plan, VM.run]; rfl)
+  exact hBody linkage fuel regs hTypes st oracle hP _ st oracle (by simp [plan, VM.run]; rfl)
 
 theorem Body.triple_loop
   (e : Endian) {frame : Frame} {depth : Nat}
@@ -1367,9 +1367,9 @@ theorem Body.triple_loop
   Body.Triple e invariant body (Q.iteration invariant) →
   Body.Triple e invariant [.loop body] Q
 := by
-  intro hBody fuel regs hTypes st oracle hInv outcome st' oracle' hrun
+  intro hBody linkage fuel regs hTypes st oracle hInv outcome st' oracle' hrun
   simp only [plan_single, Stmt.plan] at hrun
-  exact planLoop_holds _ invariant Q (hBody fuel) fuel regs hTypes st oracle hInv outcome st' oracle' hrun
+  exact planLoop_holds _ invariant Q (hBody linkage fuel) fuel regs hTypes st oracle hInv outcome st' oracle' hrun
 
 theorem Body.triple_cons
   (e : Endian) {frame : Frame} {depth : Nat} (P R : Frame.Assert frame) (Q : Posts frame depth)
@@ -1379,20 +1379,20 @@ theorem Body.triple_cons
   Body.Triple e R body Q →
   Body.Triple e P (stmt :: body) Q
 := by
-  intro hPR hRQ fuel regs hTypes st oracle hP outcome st' oracle' hrun
+  intro hPR hRQ linkage fuel regs hTypes st oracle hP outcome st' oracle' hrun
   simp only [plan] at hrun
   rw [VM.run_bind] at hrun
-  rcases hStep : (stmt.plan e fuel regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
+  rcases hStep : (stmt.plan e fuel linkage regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
   cases stepResult with
   | ok outcome₁ =>
     simp only [hStep] at hrun
-    have hSingletonRun : (plan e fuel [stmt] regs hTypes).run st oracle = (.ok outcome₁, st₁, oracle₁) := by
+    have hSingletonRun : (plan e fuel linkage [stmt] regs hTypes).run st oracle = (.ok outcome₁, st₁, oracle₁) := by
       rw [plan_single]; exact hStep
-    have hR := hPR fuel regs hTypes st oracle hP outcome₁ st₁ oracle₁ hSingletonRun
+    have hR := hPR linkage fuel regs hTypes st oracle hP outcome₁ st₁ oracle₁ hSingletonRun
     cases hExit : outcome₁.exit with
     | finish =>
       rw [hExit] at hrun hR
-      exact hRQ fuel outcome₁.regs outcome₁.same_types st₁ oracle₁ hR outcome st' oracle' hrun
+      exact hRQ linkage fuel outcome₁.regs outcome₁.same_types st₁ oracle₁ hR outcome st' oracle' hrun
     | «break» target =>
       rw [hExit] at hrun hR
       simp only [VM.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
@@ -1418,9 +1418,9 @@ theorem Body.triple_conseq
   (∀ exit regs st, Q'.on exit regs st → Q.on exit regs st) →
   Body.Triple e P body Q
 := by
-  intro hPP' hTriple hQ'Q fuel regs hTypes st oracle hP
+  intro hPP' hTriple hQ'Q linkage fuel regs hTypes st oracle hP
   intro outcome st' oracle' hrun
-  exact hQ'Q outcome.exit outcome.regs st' (hTriple fuel regs hTypes st oracle (hPP' regs st hP) outcome st' oracle' hrun)
+  exact hQ'Q outcome.exit outcome.regs st' (hTriple linkage fuel regs hTypes st oracle (hPP' regs st hP) outcome st' oracle' hrun)
 
 theorem Body.triple_unwritten
   (e : Endian)
@@ -1441,7 +1441,7 @@ theorem Body.triple_unwritten
     refine Body.triple_cons e _ _ _ _ _ ?_ (Body.triple_unwritten e rest hUnwritten.2)
     show Body.Triple e (fun regs _ => regs[slot] = reg) [.op op]
       ⟨fun regs _ => regs[slot] = reg, fun _ regs _ => regs[slot] = reg, fun _ regs _ => regs[slot] = reg⟩
-    intro fuel regs hTypes st oracle hReg outcome st' oracle' hrun
+    intro linkage fuel regs hTypes st oracle hReg outcome st' oracle' hrun
     have hGoal : outcome.regs[slot] = reg := by
       grind [plan_single, Stmt.plan, Op.plan, VM.run_bind, VM.run_pure,
         Frame.scatter_get_of_not_mem]
@@ -1449,11 +1449,11 @@ theorem Body.triple_unwritten
   | .ite _ _ _ thenBody elseBody :: rest =>
     simp only [Body.outs, Stmt.outs, List.mem_append, not_or] at hUnwritten
     refine Body.triple_cons e _ _ _ _ _ ?_ (Body.triple_unwritten e rest hUnwritten.2)
-    intro fuel regs hTypes
+    intro linkage fuel regs hTypes
     simp only [plan_single, Stmt.plan]
     split
-    · exact Body.triple_unwritten e thenBody hUnwritten.1.1 fuel regs hTypes
-    · exact Body.triple_unwritten e elseBody hUnwritten.1.2 fuel regs hTypes
+    · exact Body.triple_unwritten e thenBody hUnwritten.1.1 linkage fuel regs hTypes
+    · exact Body.triple_unwritten e elseBody hUnwritten.1.2 linkage fuel regs hTypes
   | .loop loopBody :: rest =>
     simp only [Body.outs, Stmt.outs, List.mem_append, not_or] at hUnwritten
     refine Body.triple_cons e _ _ _ _ _ ?_ (Body.triple_unwritten e rest hUnwritten.2)
@@ -1532,7 +1532,7 @@ theorem Fn.leave_types
 
 
 def Fn.plan
-  (e : Endian) (fuel : Nat) (f : Fn)
+  (e : Endian) (fuel : Nat) (f : Fn) (linkage : Linkage f.frame)
   (args : Vector Register f.frame.args.length)
   (hArgTypes : SameTypes f.frame.args args)
 : VM { rets : Vector Register f.frame.rets.length // SameTypes f.frame.rets rets } :=
@@ -1542,13 +1542,13 @@ def Fn.plan
     let (st, oracle) ← get
     let entered := f.enter args oracle
     set (st, entered.1)
-    let outcome ← Monda.plan e fuel f.body entered.2 (Fn.enter_types f args hArgTypes oracle)
+    let outcome ← Monda.plan e fuel linkage f.body entered.2 (Fn.enter_types f args hArgTypes oracle)
     match outcome.exit with
     | .finish | Exit.break _ =>
       pure ⟨Vector.ofFn (Fn.leave f outcome.regs),
         Fn.leave_types f outcome.regs outcome.same_types⟩
     | Exit.continue _ =>
-      Fn.plan e fuel f (f.arguments outcome.regs)
+      Fn.plan e fuel f linkage (f.arguments outcome.regs)
         (Fn.arguments_types f outcome.regs outcome.same_types)
 termination_by structural fuel
 
@@ -1564,8 +1564,8 @@ def Fn.Triple
   (P : Vector Register f.frame.args.length → State → Prop)
   (Q : Vector Register f.frame.rets.length → State → Prop)
 : Prop :=
-  ∀ fuel args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
-    (∀ rets st' oracle', (f.plan e fuel args hArgTypes).run st oracle = (.ok rets, st', oracle') → Q rets.val st')
+  ∀ linkage fuel args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
+    (∀ rets st' oracle', (f.plan e fuel linkage args hArgTypes).run st oracle = (.ok rets, st', oracle') → Q rets.val st')
 
 def Fn.posts (f : Fn) (invariant : f.Pre) (Q : f.Post) : Posts f.frame 0 where
   finish regs st := Q (Vector.ofFn (Fn.leave f regs)) st
@@ -1583,21 +1583,21 @@ theorem Fn.triple_of_body
     (f.posts P Q) →
   Fn.Triple e f P Q
 := by
-  intro hFrameTriple fuel
+  intro hFrameTriple linkage fuel
   induction fuel with
   | zero =>
     intro args hArgTypes st oracle hP rets st' oracle' hrun
-    simp [show (Fn.plan e 0 f args hArgTypes).run st oracle = (.error .fuel, st, oracle) from rfl] at hrun
+    simp [show (Fn.plan e 0 f linkage args hArgTypes).run st oracle = (.error .fuel, st, oracle) from rfl] at hrun
   | succ fuel ih =>
     intro args hArgTypes st oracle hP rets st' oracle' hrun
     have hTypes := Fn.enter_types f args hArgTypes oracle
     simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set] at hrun
-    rcases hStep : (Monda.plan e fuel f.body (f.enter args oracle).2 hTypes).run st (f.enter args oracle).1
+    rcases hStep : (Monda.plan e fuel linkage f.body (f.enter args oracle).2 hTypes).run st (f.enter args oracle).1
       with ⟨stepResult, st₁, oracle₁⟩
     cases stepResult with
     | ok outcome =>
       simp only [hStep] at hrun
-      have hQ := hFrameTriple fuel (f.enter args oracle).2 hTypes st (f.enter args oracle).1
+      have hQ := hFrameTriple linkage fuel (f.enter args oracle).2 hTypes st (f.enter args oracle).1
         ⟨args, oracle, rfl, hP⟩ outcome st₁ oracle₁ hStep
       cases hExit : outcome.exit with
       | finish | «break» _ =>
@@ -1622,8 +1622,8 @@ theorem Fn.triple_conseq
   (∀ rets st, Q' rets st → Q rets st) →
   Fn.Triple e f P Q
 := by
-  intro hPP' hTriple hQ'Q fuel args hArgTypes st oracle hP rets st' oracle' hrun
-  exact hQ'Q rets st' (hTriple fuel args hArgTypes st oracle (hPP' args st hP) rets st' oracle' hrun)
+  intro hPP' hTriple hQ'Q linkage fuel args hArgTypes st oracle hP rets st' oracle' hrun
+  exact hQ'Q rets st' (hTriple linkage fuel args hArgTypes st oracle (hPP' args st hP) rets st' oracle' hrun)
 
 
 def Inventory.enter
@@ -1666,9 +1666,9 @@ theorem Fn.triple_of_inventory
   Fn.Triple e f P Q
 := by
   apply Fn.triple_of_body
-  intro fuel regs hTypes st oracle hP
+  intro linkage fuel regs hTypes st oracle hP
   obtain ⟨args, oracle', rfl, hPargs⟩ := hP
-  exact hBody args st hPargs fuel (f.enter args oracle').2 hTypes st oracle (Inventory.describes_enter f args oracle')
+  exact hBody args st hPargs linkage fuel (f.enter args oracle').2 hTypes st oracle (Inventory.describes_enter f args oracle')
 
 def Inventory.leave
   (f : Fn)
@@ -1925,8 +1925,8 @@ theorem Body.triple_pure_inventory
   {op : Op frame}
   (outs : List (Slot frame))
   (results : Vector Register outs.length)
-  (hRun : ∀ fuel regs hTypes st oracle, inventory.Describes regs →
-    ∃ hTypes', (plan (depth := depth) e fuel [.op op] regs hTypes).run st oracle
+  (hRun : ∀ linkage fuel regs hTypes st oracle, inventory.Describes regs →
+    ∃ hTypes', (plan (depth := depth) e fuel linkage [.op op] regs hTypes).run st oracle
       = (.ok ⟨Frame.scatter regs outs results, .finish, hTypes'⟩, st, oracle))
   (hRest :
     let updated := Frame.scatter inventory outs (results.map some)
@@ -1938,8 +1938,8 @@ theorem Body.triple_pure_inventory
     (fun regs' _ => Inventory.Describes (Frame.scatter inventory outs (results.map some)) regs')
     Q _ rest ?hPR hRest
   case hPR =>
-    intro fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
-    obtain ⟨hTypes', hEq⟩ := hRun fuel regs hTypes st oracle hDescribes
+    intro linkage fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+    obtain ⟨hTypes', hEq⟩ := hRun linkage fuel regs hTypes st oracle hDescribes
     rw [hEq] at hrun
     injection hrun with hok _
     injection hok with houtcome
@@ -1966,9 +1966,9 @@ theorem Body.triple_binary_inventory
   (hb : inventory[second] = some b)
   (hTy₁ : a.ty = firstTy)
   (hTy₂ : b.ty = secondTy)
-  (hRun : ∀ fuel regs hTypes st oracle
+  (hRun : ∀ linkage fuel regs hTypes st oracle
     (hFirst : regs[first].ty = firstTy) (hSecond : regs[second].ty = secondTy),
-    ∃ hTypes', (plan (depth := depth) e fuel [.op op] regs hTypes).run st oracle
+    ∃ hTypes', (plan (depth := depth) e fuel linkage [.op op] regs hTypes).run st oracle
       = (.ok ⟨Frame.scatter regs outs (apply regs[first] regs[second] hFirst hSecond), .finish, hTypes'⟩, st, oracle))
   (hFacts : Facts (apply a b hTy₁ hTy₂))
   (hRest : ∀ results, Facts results →
@@ -1985,22 +1985,22 @@ theorem Body.triple_binary_inventory
 
   refine Body.triple_pure_inventory e outs (apply a b hTy₁ hTy₂) ?_
     (by rw [hSome]; exact hRest _ hFacts)
-  intro fuel regs hTypes st oracle hDescribes
+  intro linkage fuel regs hTypes st oracle hDescribes
   have hEq₁ : regs[first] = a := hDescribes first a ha
   have hEq₂ : regs[second] = b := hDescribes second b hb
   subst hEq₁
   subst hEq₂
-  exact hRun fuel regs hTypes st oracle hTy₁ hTy₂
+  exact hRun linkage fuel regs hTypes st oracle hTy₁ hTy₂
 
 theorem plan_copy
-  (e : Endian) (fuel : Nat) {frame : Frame} {depth : Nat}
+  (e : Endian) (fuel : Nat) {frame : Frame} (linkage : Linkage frame) {depth : Nat}
   (t : Ty) (source target : Slot frame)
   (hwf : (⟨.copy, t, [source], [target]⟩ : Op.Raw frame).WF)
   (regs : Vector Register frame.vars.length) (hTypes : SameTypes frame.vars regs)
   (st : State) (oracle : Oracle)
 :
   ∃ hTypes' : SameTypes frame.vars (Frame.scatter regs [target] #v[regs[source]]),
-    (plan (depth := depth) e fuel [.op ⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
+    (plan (depth := depth) e fuel linkage [.op ⟨⟨.copy, t, [source], [target]⟩, hwf⟩] regs hTypes).run st oracle
       = (.ok ⟨Frame.scatter regs [target] #v[regs[source]], .finish, hTypes'⟩, st, oracle)
 := ⟨_, rfl⟩
 
@@ -2049,8 +2049,8 @@ theorem Body.triple_copy_inventory
   refine Body.triple_cons e _
     (fun regs' _ => Inventory.Describes (Frame.scatter inventory [target] #v[inventory[source]]) regs')
     Q _ rest ?hPR hRest
-  intro fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
-  obtain ⟨hTypes', hEq⟩ := plan_copy (depth := depth) e fuel t source target hwf regs hTypes st oracle
+  intro linkage fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+  obtain ⟨hTypes', hEq⟩ := plan_copy (depth := depth) e fuel linkage t source target hwf regs hTypes st oracle
   rw [hEq] at hrun
   injection hrun with hok _
   injection hok with houtcome
@@ -2079,14 +2079,14 @@ theorem Body.triple_ite_inventory
   Body.Triple e (fun regs _ => inventory.Describes regs)
     [.ite slot hNumeric relation thenBody elseBody] Q
 := by
-  intro fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+  intro linkage fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
   obtain rfl := hDescribes slot condition hCondition
   simp only [plan_single, Stmt.plan, hNumber] at hrun
   by_cases hAccepts : relation.Accepts number
   · rw [if_pos hAccepts] at hrun
-    exact hThen hAccepts fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+    exact hThen hAccepts linkage fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
   · rw [if_neg hAccepts] at hrun
-    exact hElse hAccepts fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+    exact hElse hAccepts linkage fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
 
 theorem Body.triple_ite_rest_inventory
   (e : Endian)
@@ -2122,8 +2122,8 @@ theorem Body.triple_ite_rest_inventory
   case hIf =>
     exact Body.triple_ite_inventory e hCondition hNumber hThen hElse
   case hRest =>
-    intro fuel regs hTypes st oracle ⟨inventory₁, hKnown, hDescribes⟩ regs' st' oracle' hrun
-    exact hRest inventory₁ hKnown fuel regs hTypes st oracle hDescribes regs' st' oracle' hrun
+    intro linkage fuel regs hTypes st oracle ⟨inventory₁, hKnown, hDescribes⟩ regs' st' oracle' hrun
+    exact hRest inventory₁ hKnown linkage fuel regs hTypes st oracle hDescribes regs' st' oracle' hrun
 
 
 theorem Body.triple_loop_inventory
@@ -2154,11 +2154,11 @@ theorem Body.triple_loop_inventory
       (fun regs _ => ∃ inventory₂ : Inventory frame, Invariant inventory₂ ∧ inventory₂.Describes regs)
       _ _ [.loop body] (fun regs st hDesc => ⟨inventory, hEnter, hDesc⟩) ?_ (fun _ _ _ h => h)
     refine Body.triple_loop e _ _ body ?_
-    intro fuel regs hTypes st oracle ⟨inventory₁, hInv1, hDescribes⟩ outcome st' oracle' hrun
-    exact hBody inventory₁ hInv1 fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+    intro linkage fuel regs hTypes st oracle ⟨inventory₁, hInv1, hDescribes⟩ outcome st' oracle' hrun
+    exact hBody inventory₁ hInv1 linkage fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
   case hRest =>
-    intro fuel regs hTypes st oracle ⟨inventory₂, hTripleRest, hDescribes⟩ outcome st' oracle' hrun
-    exact hTripleRest fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+    intro linkage fuel regs hTypes st oracle ⟨inventory₂, hTripleRest, hDescribes⟩ outcome st' oracle' hrun
+    exact hTripleRest linkage fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
 
 
 end Monda
