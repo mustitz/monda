@@ -1672,6 +1672,43 @@ theorem Body.triple_nil_inventory
       exact (hDescribes ⟨f.frame.args.length + i.val, by have := i.isLt; simp [Frame.vars]; omega⟩ reg hcase).symm
   rwa [hEq] at hQ
 
+def Inventory.arguments
+  (f : Fn)
+  (inventory : Inventory f.frame)
+  (i : Fin f.frame.args.length)
+: Option Register :=
+  inventory[i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
+
+theorem Body.triple_nil_arguments
+  (e : Endian) (f : Fn) {depth : Nat}
+  (invariant : f.Pre)
+  {inventory : Inventory f.frame}
+  {breakPost continuePost : Fin (depth + 1) → Frame.Assert f.frame}
+  (hInvariant : ∀ (args : Vector Register f.frame.args.length) st,
+    invariant (Vector.ofFn fun i => (Inventory.arguments f inventory i).getD args[i]) st)
+:
+  Body.Triple (depth := depth) e
+    (fun regs _ => inventory.Describes regs)
+    []
+    ⟨(fun regs st => invariant (f.arguments regs) st), breakPost, continuePost⟩
+:= by
+  apply Body.triple_nil
+  intro regs st hDescribes
+  have hInv := hInvariant (f.arguments regs) st
+  have hEq : (Vector.ofFn fun i => (Inventory.arguments f inventory i).getD (f.arguments regs)[i])
+      = f.arguments regs := by
+    simp only [Fn.arguments]
+    congr 1
+    funext i
+    simp only [Fin.getElem_fin, Vector.getElem_ofFn]
+    cases hcase : Inventory.arguments f inventory i with
+    | none => simp
+    | some reg =>
+      simp only [Option.getD_some]
+      unfold Inventory.arguments at hcase
+      exact (hDescribes ⟨i.val, by have := i.isLt; simp [Frame.vars]; omega⟩ reg hcase).symm
+  rwa [hEq] at hInv
+
 theorem Body.triple_nil_known
   (e : Endian)
   {frame : Frame}
