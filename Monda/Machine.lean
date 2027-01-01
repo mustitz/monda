@@ -1100,6 +1100,24 @@ structure Outcome (frame : Frame) (depth : Nat) where
   same_types : SameTypes frame.vars regs
 
 
+def planLoop
+  {frame : Frame} {depth : Nat}
+  (iteration : (regs : Vector Register frame.vars.length) → SameTypes frame.vars regs →
+    VM (Outcome frame (depth + 1)))
+  (fuel : Nat)
+  (regs : Vector Register frame.vars.length)
+  (hTypes : SameTypes frame.vars regs)
+: VM (Outcome frame depth) :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+    let outcome ← iteration regs hTypes
+    match outcome.exit.progress with
+    | .working => planLoop iteration fuel outcome.regs outcome.same_types
+    | .done exit => pure ⟨outcome.regs, exit, outcome.same_types⟩
+termination_by structural fuel
+
+
 mutual
 
 def Stmt.plan
