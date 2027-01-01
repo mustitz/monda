@@ -785,6 +785,14 @@ abbrev Signature.Plan (signature : Signature) : Type :=
        SameTypes (signature.outs params) outs }
 
 
+structure Spec (signature : Signature) where
+  Witness : Type
+  pre  : (params : signature.Params) → Witness →
+    Vector Register (signature.inps params).length → State → Prop
+  post : (params : signature.Params) → Witness →
+    Vector Register (signature.outs params).length → State → Prop
+
+
 abbrev Linkage (frame : Frame) : Type :=
   (callee : Fin frame.callees.length) → Signature.Plan frame.callees[callee]
 
