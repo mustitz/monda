@@ -1498,6 +1498,18 @@ theorem Fn.arguments_types
   simpa [Fn.arguments, Frame.vars, List.getElem_append_left] using h
 
 
+theorem Fn.leave_types
+  (f : Fn)
+  (regs : Vector Register f.frame.vars.length)
+  (hTypes : SameTypes f.frame.vars regs)
+:
+  SameTypes f.frame.rets (Vector.ofFn (Fn.leave f regs))
+:= by
+  intro i
+  have h := hTypes ⟨f.frame.args.length + i.val, by have := i.isLt; simp [Frame.vars]; omega⟩
+  simpa [Fn.leave, Frame.vars, List.getElem_append_left, List.getElem_append_right] using h
+
+
 def Fn.plan
   (e : Endian) (fuel : Nat) (f : Fn)
   (args : Vector Register f.frame.args.length)
