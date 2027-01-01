@@ -51,6 +51,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 - Fuel limits the number of iterations.
   Every loop counts its own, a nested loop starts with the full amount each time.
   A run without enough fuel stops with `fuel`.
+  Every entry into a function takes one unit, the body gets the rest.
 - Variables are numbered: `Fin q`
 - Cells may have names: `legend` in `Fn`, one optional name per variable.
   Names do not affect semantics.
@@ -94,8 +95,9 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` have semantics in `plan`.
 `load`, `store` and `alloc` stop with `ub` for now.
 - `loop`, `break` and `continue` have semantics in `plan`.
-  `continue` of the function stops with `ub` for now.
-  A triple says nothing about such a run.
+  `continue` of the function jumps to its start, from any depth of loops.
+  Argument cells keep what the code put there.
+  All other cells become poison again, as on the first entry.
 - `Endian` is a parameter of a run and does not change during it
 - `copy` moves a register of any type as is.
   Poison marks go with it.
@@ -121,6 +123,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 - The postcondition of a body is a set, `Posts`.
   It has one for `finish` and one for every number of `break` and `continue`.
   In a function `finish` and `break 0` both prove its postcondition.
+  `continue 0` proves the precondition for the new arguments.
 - `step_enter` enters a function and splits its precondition into facts.
   The precondition must contain `args = #v[...]`.
   It also derives the range of every argument.
@@ -153,6 +156,11 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `step_finalize` finishes a function, a branch or an iteration.
   In a function each `Holds` in the postcondition becomes an equality of numbers.
   In a branch or an iteration only the fact from `with` is left to prove.
+- A function with tail recursion needs an invariant on its arguments.
+  The precondition does not fit, it is tied to the initial arguments.
+  `Fn.triple_conseq` replaces the precondition with the invariant.
+  `Body.triple_nil_arguments` finishes a branch that jumps to the start.
+  There are no tactics for these two steps yet.
 - The triple of a function is partial: every finished run satisfies the postcondition.
   It holds for any fuel, so specifications do not mention fuel.
   Each function has one theorem, `_spec`.
