@@ -204,6 +204,12 @@ def Signature.fixed (args rets : List Ty) : Signature where
   inps   := fun _ => args
   outs   := fun _ => rets
 
+def Signature.call (callees : List Signature) : Signature where
+  Params := (callee : Fin callees.length) × callees[callee].Params
+  guard  := fun params => callees[params.1].guard params.2
+  inps   := fun params => callees[params.1].inps params.2
+  outs   := fun params => callees[params.1].outs params.2
+
 
 /-- A register value: a machine word, its bytes least significant
 first, regardless of `Endian` — `Endian` only governs the order
@@ -726,10 +732,24 @@ theorem VM.run_pure {α : Type} (value : α) (st : State) (oracle : Oracle) :
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load | store | alloc | copy | uadd | iadd | usub | isub | ucarry | icarry
+  | load | store | alloc | copy | uadd | iadd | usub | isub | ucarry | icarry | call
 
 
-def Instruction.signature : Instruction → Signature
+structure Frame where
+  args    : List Ty
+  rets    : List Ty
+  auxs    : List Ty
+  callees : List Signature := []
+
+
+def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.auxs
+
+def Frame.signature (frame : Frame) : Signature :=
+  Signature.fixed frame.args frame.rets
+
+
+def Instruction.signature (frame : Frame) : Instruction → Signature
+  | .call => Signature.call frame.callees
   | .load => {
       Params := Ty
       guard  := fun _ => True
@@ -778,13 +798,13 @@ def Instruction.plan.apply
   pure ⟨results, hOutTypes⟩
 
 
-def Instruction.plan (_e : Endian)
-  (instr : Instruction) (params : instr.signature.Params)
-  (hGuard : instr.signature.guard params)
-  (inps : Vector Register (instr.signature.inps params).length)
-  (hInpTypes : SameTypes (instr.signature.inps params) inps)
-: VM { outs : Vector Register (instr.signature.outs params).length //
-       SameTypes (instr.signature.outs params) outs } :=
+def Instruction.plan (_e : Endian) {frame : Frame}
+  (instr : Instruction) (params : (instr.signature frame).Params)
+  (hGuard : (instr.signature frame).guard params)
+  (inps : Vector Register ((instr.signature frame).inps params).length)
+  (hInpTypes : SameTypes ((instr.signature frame).inps params) inps)
+: VM { outs : Vector Register ((instr.signature frame).outs params).length //
+       SameTypes ((instr.signature frame).outs params) outs } :=
   match instr, params, hGuard, inps, hInpTypes with
   | .copy, _, _,      inps, hInpTypes => pure ⟨inps, hInpTypes⟩
   | .uadd, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.uadd inps hInpTypes
@@ -796,18 +816,6 @@ def Instruction.plan (_e : Endian)
   | _,    _, _,      _,    _         => throw .ub
 
 
-structure Frame where
-  args    : List Ty
-  rets    : List Ty
-  auxs    : List Ty
-  callees : List Signature := []
-
-
-def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.auxs
-
-def Frame.signature (frame : Frame) : Signature :=
-  Signature.fixed frame.args frame.rets
-
 abbrev Linkage (frame : Frame) : Type :=
   (callee : Fin frame.callees.length) → Signature.Plan frame.callees[callee]
 
@@ -816,29 +824,29 @@ abbrev Slot (frame : Frame) : Type := Fin frame.vars.length
 
 structure Op.Raw (frame : Frame) where
   instr  : Instruction
-  params : instr.signature.Params
+  params : (instr.signature frame).Params
   inps   : List (Slot frame)
   outs   : List (Slot frame)
 
 
 structure Op.Raw.WF {frame : Frame} (s : Op.Raw frame) : Prop where
-  valid_params : s.instr.signature.guard s.params
-  same_inps    : s.inps.map frame.vars.get = s.instr.signature.inps s.params
-  same_outs    : s.outs.map frame.vars.get = s.instr.signature.outs s.params
+  valid_params : (s.instr.signature frame).guard s.params
+  same_inps    : s.inps.map frame.vars.get = (s.instr.signature frame).inps s.params
+  same_outs    : s.outs.map frame.vars.get = (s.instr.signature frame).outs s.params
 
 
 instance {frame : Frame} (s : Op.Raw frame) : Decidable s.WF :=
   decidable_of_iff
-    (s.instr.signature.guard s.params ∧
-      s.inps.map frame.vars.get = s.instr.signature.inps s.params ∧
-      s.outs.map frame.vars.get = s.instr.signature.outs s.params)
+    ((s.instr.signature frame).guard s.params ∧
+      s.inps.map frame.vars.get = (s.instr.signature frame).inps s.params ∧
+      s.outs.map frame.vars.get = (s.instr.signature frame).outs s.params)
     ⟨fun ⟨g, i, o⟩ => ⟨g, i, o⟩, fun ⟨g, i, o⟩ => ⟨g, i, o⟩⟩
 
 
 def Op (frame : Frame) := { s : Op.Raw frame // s.WF }
 
 abbrev Op.instr {frame : Frame} (s : Op frame) : Instruction := s.val.instr
-abbrev Op.params {frame : Frame} (s : Op frame) : s.instr.signature.Params := s.val.params
+abbrev Op.params {frame : Frame} (s : Op frame) : (s.instr.signature frame).Params := s.val.params
 abbrev Op.inps {frame : Frame} (s : Op frame) : List (Slot frame) := s.val.inps
 abbrev Op.outs {frame : Frame} (s : Op frame) : List (Slot frame) := s.val.outs
 
@@ -985,19 +993,19 @@ theorem Inventory.describes_scatter
 
 
 theorem Op.outs_length {frame : Frame} (s : Op frame) :
-    (s.instr.signature.outs s.params).length = s.outs.length := by
+    ((s.instr.signature frame).outs s.params).length = s.outs.length := by
   simpa using (congrArg List.length s.property.same_outs).symm
 
 
 theorem Op.outs_fit {frame : Frame} (s : Op frame)
-  (outs : Vector Register (s.instr.signature.outs s.params).length)
-  (hOutTypes : SameTypes (s.instr.signature.outs s.params) outs)
+  (outs : Vector Register ((s.instr.signature frame).outs s.params).length)
+  (hOutTypes : SameTypes ((s.instr.signature frame).outs s.params) outs)
 : ∀ i : Fin s.outs.length,
     (outs.cast s.outs_length)[i].Fits frame.vars[s.outs[i]]
 := by
   intro i
   have hOutsLenEq := s.outs_length.symm
-  have hIdxLt : i.val < (s.instr.signature.outs s.params).length := by omega
+  have hIdxLt : i.val < ((s.instr.signature frame).outs s.params).length := by omega
   have hFit := hOutTypes ⟨i.val, hIdxLt⟩
   have hCast : (outs.cast s.outs_length)[i] = _ :=
     Vector.getElem_cast i.isLt
@@ -1009,14 +1017,14 @@ theorem Op.outs_fit {frame : Frame} (s : Op frame)
 
 
 theorem Op.inps_length {frame : Frame} (s : Op frame) :
-    s.inps.length = (s.instr.signature.inps s.params).length := by
+    s.inps.length = ((s.instr.signature frame).inps s.params).length := by
   simpa using congrArg List.length s.property.same_inps
 
 
 theorem Op.inps_fit {frame : Frame} (s : Op frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
-: SameTypes (s.instr.signature.inps s.params) ((Frame.gather regs s.inps).cast s.inps_length)
+: SameTypes ((s.instr.signature frame).inps s.params) ((Frame.gather regs s.inps).cast s.inps_length)
 := by
   intro i
   have hCast : ((Frame.gather regs s.inps).cast s.inps_length)[i] = _ :=
