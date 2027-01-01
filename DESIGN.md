@@ -41,6 +41,16 @@ They have their own AST, semantics and primitives on top of MuVM.
   A number above the depth cannot be written.
 - Execution is `plan`, a function in the `VM` monad: `ExceptT Abort` over `StateM (State × Oracle)`.
 `Fn.plan` puts the arguments into the frame, runs the body with `plan` and takes the results out.
+- A body returns an `Outcome`: the registers and an `Exit`, how the body ended.
+  `Exit` is `finish`, or `break` or `continue` with a number.
+  Statements after a `break` or a `continue` are skipped.
+- `planLoop` runs a `loop`, `Progress` is its decision after an iteration.
+  `finish` and `continue 0` start the next iteration.
+  `break 0` ends the loop.
+  A larger number goes outside, less by one.
+- Fuel limits the number of iterations.
+  Every loop counts its own, a nested loop starts with the full amount each time.
+  A run without enough fuel stops with `fuel`.
 - Variables are numbered: `Fin q`
 - Cells may have names: `legend` in `Fn`, one optional name per variable.
   Names do not affect semantics.
@@ -83,8 +93,9 @@ They have their own AST, semantics and primitives on top of MuVM.
   Random bytes and `alloc` are not used yet.
 - `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` have semantics in `plan`.
 `load`, `store` and `alloc` stop with `ub` for now.
-- `loop`, `break` and `continue` also stop with `ub` for now.
-  A triple says nothing about a run that reaches them.
+- `loop`, `break` and `continue` have semantics in `plan`.
+  `continue` of the function stops with `ub` for now.
+  A triple says nothing about such a run.
 - `Endian` is a parameter of a run and does not change during it
 - `copy` moves a register of any type as is.
   Poison marks go with it.
@@ -107,6 +118,9 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `Inventory.Describes` links an `Inventory` to the registers of the machine.
 - What a register holds is a separate fact, `Register.HoldsNat` or `Register.HoldsInt`.
   `Inventory` does not depend on the kind of these facts.
+- The postcondition of a body is a set, `Posts`.
+  It has one for `finish` and one for every number of `break` and `continue`.
+  In a function `finish` and `break 0` both prove its postcondition.
 - `step_enter` enters a function and splits its precondition into facts.
   The precondition must contain `args = #v[...]`.
   It also derives the range of every argument.
@@ -126,12 +140,23 @@ They have their own AST, semantics and primitives on top of MuVM.
   Cells that no branch writes stay as they were.
   The fact cannot mention a `raw` cell.
   The range of a new number is not derived.
-- `step_finalize` finishes a function or a branch.
+- `step_loop with fact` is for a `loop`, the fact is its invariant.
+  It leaves two goals: the invariant before the loop and the body.
+  In the body the invariant is named `hInvariant`.
+  A cell written by the loop and mentioned in the fact holds a new number.
+  The range of this number is derived.
+  A cell written by the loop and not mentioned is unknown.
+  The code after the loop is proved at every `break 0`.
+- `step_break` and `step_continue` step over `break` and `continue`.
+  After a `break` out of a loop the goal is the code after it.
+  Otherwise the goal is the end of a body, `step_finalize` finishes it.
+- `step_finalize` finishes a function, a branch or an iteration.
   In a function each `Holds` in the postcondition becomes an equality of numbers.
-  In a branch only the fact from `with` is left to prove.
+  In a branch or an iteration only the fact from `with` is left to prove.
 - The triple of a function is partial: every finished run satisfies the postcondition.
-  Termination is a separate statement, `AHalts`.
-  `correct` follows from the triple alone, `total` needs both.
+  It holds for any fuel, so specifications do not mention fuel.
+  Each function has one theorem, `_spec`.
+  Termination will be a separate statement.
 
 ## Migration from the old code
 
@@ -169,7 +194,4 @@ They have their own AST, semantics and primitives on top of MuVM.
 ### Not migrated
 
 - Rules `add`, `allocOk`, `allocNull`, `load`, `store` → `plan`
-- Semantics of `loop`, `break` and `continue` → `plan`
-- `Outcome.exitLoop`, rules `loopExit`/`loopAgain`
-- Rules `consNormal`/`consAbrupt` → `plan`
 - `natAdd` and `natAdd_spec` in `Examples/` → after `double`
