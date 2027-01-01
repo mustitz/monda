@@ -51,7 +51,7 @@ theorem mod_u32_spec
   · intro args st hPre
     exact ⟨dividend, divisor, dividend', divisor', hPre, rfl⟩
   · apply Fn.triple_of_inventory
-    rintro args st ⟨left, right, left', right', ⟨rfl, hLeft, hRight, hPositive⟩, hSame⟩
+    rintro linkage args st ⟨left, right, left', right', ⟨rfl, hLeft, hRight, hPositive⟩, hSame⟩
     clear st
     compute_inventory
     derive_ranges

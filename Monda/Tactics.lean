@@ -174,7 +174,7 @@ elab "derive_ranges" : tactic => withMainContext do
 
 macro "step_enter" : tactic => `(tactic| (
   apply Fn.triple_of_inventory
-  intro args st pre
+  intro linkage args st pre
   repeat obtain ⟨_, pre⟩ : _ ∧ _ := pre
   subst args
   try clear st
@@ -207,7 +207,7 @@ def factIdents (cellName : Option String) (fallback : String)
 
 open Lean Meta in
 def readNextStmt (goal : Expr) : MetaM (Name × Array (Option String)) := do
-  let_expr Body.Triple _ frame _ _ body _ := (← whnfCore goal)
+  let_expr Body.Triple _ frame _ _ _ body _ := (← whnfCore goal)
     | throwError "step_next: the goal is not a body triple"
   let_expr Fn.frame function := frame
     | throwError "step_next: no function in the goal"
@@ -287,7 +287,7 @@ def stepJump (jump : String) (rule : Name) : TacticM Unit := do
     try dsimp only [Posts.iteration, Fn.posts]
     first
       | (refine Body.triple_nil_known _ ?_
-         show Body.Triple _ _ _ _)
+         show Body.Triple _ _ _ _ _)
       | skip)))
 
 open Lean Elab Tactic in
@@ -308,7 +308,7 @@ structure NextBlock where
 
 open Lean Meta Elab Tactic in
 def readNextBlock (tactic : String) : TacticM NextBlock := do
-  let_expr Body.Triple _ frame _ pre body _ := (← whnfCore (← getMainTarget))
+  let_expr Body.Triple _ frame _ _ pre body _ := (← whnfCore (← getMainTarget))
     | throwError "{tactic}: the goal is not a body triple"
   let_expr Body.cons _ _ stmt rest := (← whnf body)
     | throwError "{tactic}: no instructions left, use step_finalize"
