@@ -793,6 +793,15 @@ structure Spec (signature : Signature) where
     Vector Register (signature.outs params).length → State → Prop
 
 
+def Spec.SatisfiedBy {signature : Signature}
+  (spec : Spec signature) (implementation : signature.Plan)
+: Prop :=
+  ∀ params hGuard witness inps hInpTypes st oracle, spec.pre params witness inps st →
+    (∀ outs st' oracle',
+      (implementation params hGuard inps hInpTypes).run st oracle = (.ok outs, st', oracle') →
+        spec.post params witness outs.val st')
+
+
 abbrev Linkage (frame : Frame) : Type :=
   (callee : Fin frame.callees.length) → Signature.Plan frame.callees[callee]
 
