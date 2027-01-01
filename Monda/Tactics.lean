@@ -430,4 +430,26 @@ elab "step_if" " with " fact:term : tactic => focus <| withMainContext do
     compute_inventory
     rotate_right 2)))
 
+open Lean Meta Elab Tactic in
+elab "step_loop" " with " fact:term : tactic => focus <| withMainContext do
+  let block ← readNextBlock "step_loop"
+  let_expr Stmt.loop _ _ _ := block.stmt
+    | throwError "step_loop: the next statement is not #loop"
+  let cells ← readWrittenCells block fact
+  let invariant ← buildKnown block cells fact
+  let hInvariant := mkIdent `hInvariant
+  let patterns := (← knownPatterns cells).push (← `(rcasesPat| $hInvariant:ident))
+  evalTactic (← `(tactic| (
+    refine Body.triple_loop_inventory _ $invariant ?_ ?_
+    rotate_left
+    rintro _ ⟨$[$patterns],*⟩
+    subst hInventory
+    compute_inventory
+    rotate_right)))
+  evalTactic (← `(tactic| (
+    repeat apply Exists.intro
+    refine And.intro rfl ?_
+    repeat refine And.intro (by assumption) ?_)))
+    <|> throwError "step_loop: the invariant mentions a cell that is unknown before the loop"
+
 end Monda
