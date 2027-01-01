@@ -1144,6 +1144,19 @@ termination_by structural body
 end
 
 
+structure Posts (frame : Frame) (depth : Nat) where
+  finish     : Frame.Assert frame
+  «break»    : Fin (depth + 1) → Frame.Assert frame
+  «continue» : Fin (depth + 1) → Frame.Assert frame
+
+
+def Posts.on {frame : Frame} {depth : Nat}
+  (posts : Posts frame depth) : Exit depth → Frame.Assert frame
+  | .finish => posts.finish
+  | Exit.break target => posts.break target
+  | Exit.continue target => posts.continue target
+
+
 def Body.Triple
   (e : Endian) {frame : Frame} {depth : Nat}
   (P : Frame.Assert frame) (body : Body frame depth) (Q : Frame.Assert frame)
