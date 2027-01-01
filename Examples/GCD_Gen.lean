@@ -27,4 +27,55 @@ def gcd_u32 : Fn := #fn
     #inst %greatest := copy Ty.u32 %x
   ]
 
+def gcd_u32_pre
+  (left right : Register)
+  (left' right' : Nat)
+: gcd_u32.Pre
+  | args, _ => args = #v[left, right]
+  ∧ left.HoldsNat .u32 left'
+  ∧ right.HoldsNat .u32 right'
+  ∧ left' > 0
+  ∧ right' > 0
+
+def gcd_u32_post
+  (left' right' : Nat)
+: gcd_u32.Post
+  | rets, _ => rets[0].HoldsNat .u32 (Nat.gcd left' right')
+
+theorem gcd_u32_spec
+  (e : Endian) (left right : Register) (left' right' : Nat)
+:
+  Fn.Triple e gcd_u32 (gcd_u32_pre left right left' right') (gcd_u32_post left' right')
+:= by
+  step_enter
+  step_next
+  step_next
+  step_loop with Nat.gcd x' y' = Nat.gcd left' right' ∧ x' > 0 ∧ y' > 0
+  · omega
+  · step_next
+    have hRangeX := hX.range
+    have hRangeY := hY.range
+    simp [Width.size] at hRangeX hRangeY
+    step_if
+    · step_next
+      step_finalize
+      · rw [← hInvariant.1, ← Nat.gcd_add_self_right]
+        congr 1
+        omega
+      · omega
+      · omega
+    · step_if
+      · step_break
+        step_next
+        step_finalize
+        have hEqual : y' = x' := by omega
+        rw [← hInvariant.1, hEqual, Nat.gcd_self]
+      · step_next
+        step_finalize
+        · rw [← hInvariant.1, ← Nat.gcd_add_self_left]
+          congr 1
+          omega
+        · omega
+        · omega
+
 end Monda
