@@ -806,6 +806,12 @@ abbrev Linkage (frame : Frame) : Type :=
   (callee : Fin frame.callees.length) → Signature.Plan frame.callees[callee]
 
 
+def Linkage.Satisfies {frame : Frame} (linkage : Linkage frame)
+  (specs : (callee : Fin frame.callees.length) → Spec frame.callees[callee])
+: Prop :=
+  ∀ callee, (specs callee).SatisfiedBy (linkage callee)
+
+
 def Instruction.plan.apply
   {firstTy secondTy resultTy : Ty}
   (op : TWord firstTy.w.size → TWord secondTy.w.size → TWord resultTy.w.size × TWord 1)
@@ -2374,6 +2380,14 @@ def Program.linkage
     program.same_signature caller callee ▸
       program.functions[target].implementation e fuel (Program.linkage e fuel program target)
 termination_by structural fuel
+
+
+def Program.calleeSpecs (program : Program)
+  (specs : (index : Fin program.functions.length) → Spec program.functions[index].frame.signature)
+  (caller : Fin program.functions.length)
+  (callee : Fin program.functions[caller].frame.callees.length)
+: Spec program.functions[caller].frame.callees[callee] :=
+  program.same_signature caller callee ▸ specs (program.resolve caller callee)
 
 
 end Monda
