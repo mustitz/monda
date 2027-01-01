@@ -1314,6 +1314,30 @@ theorem Body.triple_continue
   obtain ⟨rfl, rfl, rfl⟩ := hrun
   exact hPQ regs st hP
 
+theorem Body.triple_break_nil
+  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (Q : Posts frame depth)
+  (target : Fin (depth + 1)) (rest : Body frame depth)
+:
+  Body.Triple e P [] { Q with finish := Q.break target } →
+  Body.Triple e P (Stmt.break target :: rest) Q
+:= by
+  intro hBody fuel regs hTypes st oracle hP outcome st' oracle' hrun
+  simp [plan, Stmt.plan, VM.run] at hrun
+  obtain ⟨rfl, rfl, rfl⟩ := hrun
+  exact hBody fuel regs hTypes st oracle hP _ st oracle (by simp [plan, VM.run]; rfl)
+
+theorem Body.triple_continue_nil
+  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (Q : Posts frame depth)
+  (target : Fin (depth + 1)) (rest : Body frame depth)
+:
+  Body.Triple e P [] { Q with finish := Q.continue target } →
+  Body.Triple e P (Stmt.continue target :: rest) Q
+:= by
+  intro hBody fuel regs hTypes st oracle hP outcome st' oracle' hrun
+  simp [plan, Stmt.plan, VM.run] at hrun
+  obtain ⟨rfl, rfl, rfl⟩ := hrun
+  exact hBody fuel regs hTypes st oracle hP _ st oracle (by simp [plan, VM.run]; rfl)
+
 theorem Body.triple_loop
   (e : Endian) {frame : Frame} {depth : Nat}
   (invariant : Frame.Assert frame) (Q : Posts frame depth)
