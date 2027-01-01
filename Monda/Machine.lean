@@ -1081,6 +1081,19 @@ inductive Exit (depth : Nat) where
   | «continue» (target : Fin (depth + 1))
 
 
+inductive Progress (depth : Nat) where
+  | working
+  | done (exit : Exit depth)
+
+
+def Exit.progress {depth : Nat} : Exit (depth + 1) → Progress depth
+  | .finish => .working
+  | Exit.break ⟨0, _⟩ => .done .finish
+  | Exit.break ⟨target + 1, hBound⟩ => .done (Exit.break ⟨target, by omega⟩)
+  | Exit.continue ⟨0, _⟩ => .working
+  | Exit.continue ⟨target + 1, hBound⟩ => .done (Exit.continue ⟨target, by omega⟩)
+
+
 structure Outcome (frame : Frame) (depth : Nat) where
   regs       : Vector Register frame.vars.length
   exit       : Exit depth
