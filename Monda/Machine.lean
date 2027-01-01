@@ -1436,6 +1436,44 @@ theorem Body.triple_cons
     rw [hStep] at hrun
     simp at hrun
 
+theorem Body.triple_op
+  (e : Endian)
+  {frame : Frame}
+  {linkage : Linkage frame}
+  {depth : Nat}
+  {P R : Frame.Assert frame}
+  {Q : Posts frame depth}
+  {op : Op frame}
+  (hOp : ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
+    ∀ outs st' oracle',
+      (Instruction.plan e linkage op.instr op.params op.property.valid_params
+        ((Frame.gather regs op.inps).cast op.inps_length)
+        (op.inps_fit regs hTypes)).run st oracle = (.ok outs, st', oracle') →
+      R (Frame.scatter regs op.outs (outs.val.cast op.outs_length)) st')
+:
+  Body.Triple e linkage P [.op op] { Q with finish := R }
+:= by
+  intro fuel regs hTypes st oracle hP outcome st' oracle' hrun
+  have hOpPlanEq :
+    Op.plan e linkage op regs hTypes =
+      (Instruction.plan e linkage op.instr op.params op.property.valid_params
+          ((Frame.gather regs op.inps).cast op.inps_length) (op.inps_fit regs hTypes)) >>=
+        fun outsSig => pure ⟨Frame.scatter regs op.outs (outsSig.val.cast op.outs_length),
+          Frame.scatter_sameTypes regs op.outs (outsSig.val.cast op.outs_length) hTypes
+            (op.outs_fit outsSig.val outsSig.property)⟩ := rfl
+  rw [plan_single, Stmt.plan] at hrun
+  rw [VM.run_bind, hOpPlanEq, VM.run_bind] at hrun
+  rcases hCall : (Instruction.plan e linkage op.instr op.params op.property.valid_params
+      ((Frame.gather regs op.inps).cast op.inps_length) (op.inps_fit regs hTypes)).run st oracle
+    with ⟨result, st₁, oracle₁⟩
+  rw [hCall] at hrun
+  cases result with
+  | error abort => simp at hrun
+  | ok outs =>
+    simp only [VM.run_pure] at hrun
+    obtain ⟨rfl, rfl, rfl⟩ := hrun
+    exact hOp regs hTypes st oracle hP outs st' oracle' hCall
+
 theorem Body.triple_conseq
   (e : Endian) {frame : Frame} {linkage : Linkage frame} {depth : Nat} (P P' : Frame.Assert frame) (Q Q' : Posts frame depth)
   (body : Body frame depth)
