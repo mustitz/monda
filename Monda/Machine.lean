@@ -757,6 +757,14 @@ def Instruction.signature : Instruction → Signature
   | .icarry => Signature.carry .signed
 
 
+abbrev Signature.Plan (signature : Signature) : Type :=
+  (params : signature.Params) → signature.guard params →
+  (inps : Vector Register (signature.inps params).length) →
+  SameTypes (signature.inps params) inps →
+  VM { outs : Vector Register (signature.outs params).length //
+       SameTypes (signature.outs params) outs }
+
+
 def Instruction.plan.apply
   {firstTy secondTy resultTy : Ty}
   (op : TWord firstTy.w.size → TWord secondTy.w.size → TWord resultTy.w.size × TWord 1)
@@ -799,6 +807,9 @@ def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.au
 
 def Frame.signature (frame : Frame) : Signature :=
   Signature.fixed frame.args frame.rets
+
+abbrev Linkage (frame : Frame) : Type :=
+  (callee : Fin frame.callees.length) → Signature.Plan frame.callees[callee]
 
 abbrev Slot (frame : Frame) : Type := Fin frame.vars.length
 
