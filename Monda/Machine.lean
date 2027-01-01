@@ -1619,6 +1619,18 @@ def Fn.plan
 termination_by structural fuel
 
 
+def Fn.implementation
+  (e : Endian) (fuel : Nat) (f : Fn) (linkage : Linkage f.frame)
+: f.frame.signature.Plan :=
+  fun _ _ args hArgTypes => f.plan e fuel linkage args hArgTypes
+
+
+def Fn.Satisfies
+  (e : Endian) (f : Fn) (linkage : Linkage f.frame) (spec : Spec f.frame.signature)
+: Prop :=
+  ∀ fuel, spec.SatisfiedBy (f.implementation e fuel linkage)
+
+
 abbrev Fn.Pre (f : Fn) : Type :=
   Vector Register f.frame.args.length → State → Prop
 
