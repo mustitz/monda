@@ -294,35 +294,38 @@ open Lean Elab Tactic in
 elab "step_continue" : tactic => withMainContext do
   stepJump "continue" ``Body.triple_continue_nil
 
-structure NextIf where
+structure NextBlock where
+  tactic    : String
   frame     : Lean.Expr
   stmt      : Lean.Expr
   inventory : Lean.Expr
   rest      : Lean.Expr
-  hNumber   : Lean.Term
 
 
 open Lean Meta Elab Tactic in
-def readNextIf : TacticM NextIf := do
+def readNextBlock (tactic : String) : TacticM NextBlock := do
   let_expr Body.Triple _ frame _ pre body _ := (← whnfCore (← getMainTarget))
-    | throwError "step_if: the goal is not a body triple"
+    | throwError "{tactic}: the goal is not a body triple"
   let_expr Body.cons _ _ stmt rest := (← whnf body)
-    | throwError "step_if: no instructions left, use step_finalize"
-  let_expr Stmt.ite _ _ slot _ _ _ _ := (← whnf stmt)
-    | throwError "step_if: the next statement is not #if"
+    | throwError "{tactic}: no instructions left, use step_finalize"
   let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
-    | throwError "step_if: no inventory in the goal"
-  let inventory := describes.getArg! 1
-  let cell ← readCellText frame slot
-  let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[inventory, slot]))
-    | throwError "step_if: {cell} is unknown"
+    | throwError "{tactic}: no inventory in the goal"
+  return { tactic, frame, stmt := ← whnf stmt, inventory := describes.getArg! 1, rest }
+
+open Lean Meta Elab Tactic in
+def readCondition (block : NextBlock) : TacticM Lean.Term := do
+  let_expr Stmt.ite _ _ slot _ _ _ _ := (← whnf block.stmt)
+    | throwError "{block.tactic}: the next statement is not #if"
+  let cell ← readCellText block.frame slot
+  let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[block.inventory, slot]))
+    | throwError "{block.tactic}: {cell} is unknown"
   let condition ← Term.exprToSyntax condition
   let findNumber (toIntEq : Name) : TacticM Expr := do
     elabTerm (← `($(mkCIdent toIntEq) (reg := $condition) (by assumption))) none
   let hNumber ← findNumber ``Register.HoldsInt.toInt_eq
     <|> findNumber ``Register.HoldsNat.toInt_eq
-    <|> throwError "step_if: no known number in {cell}"
-  return { frame, stmt, inventory, rest, hNumber := ← Term.exprToSyntax hNumber }
+    <|> throwError "{block.tactic}: no known number in {cell}"
+  Term.exprToSyntax hNumber
 
 
 structure WrittenCell where
@@ -332,16 +335,16 @@ structure WrittenCell where
 
 
 open Lean Meta Elab Tactic in
-def readWrittenCells (frame stmt : Expr) (fact : Lean.Term) : TacticM (List WrittenCell) := do
+def readWrittenCells (block : NextBlock) (fact : Lean.Term) : TacticM (List WrittenCell) := do
   let mut cells : List WrittenCell := []
-  for slot in ← readEntries (← mkAppM ``Stmt.outs #[stmt]) do
+  for slot in ← readEntries (← mkAppM ``Stmt.outs #[block.stmt]) do
     let_expr Fin.mk _ number _ := slot
-      | throwError "step_if: cannot read a cell written by #if"
+      | throwError "{block.tactic}: cannot read a written cell"
     let .lit (.natVal number) := (← whnf number)
-      | throwError "step_if: cannot read a cell written by #if"
+      | throwError "{block.tactic}: cannot read a written cell"
     if cells.any (·.slot == number) then
       continue
-    let name ← readCellName frame slot
+    let name ← readCellName block.frame slot
     let (_, factNumber, _) ← factIdents name "cell"
     let mention := fact.raw.find? fun part =>
       part.isIdent && part.getId.getRoot == factNumber.getId
@@ -356,10 +359,10 @@ def unknownIdent (cell : WrittenCell) : TacticM Ident := do
 
 open Lean Meta Elab Tactic in
 def buildKnown
-  (frame inventory : Expr) (cells : List WrittenCell) (fact : Lean.Term)
+  (block : NextBlock) (cells : List WrittenCell) (fact : Lean.Term)
 : TacticM Lean.Term := do
-  let types ← readEntries (← mkAppM ``Frame.vars #[frame])
-  let current ← readEntries (← mkAppM ``Vector.toList #[inventory])
+  let types ← readEntries (← mkAppM ``Frame.vars #[block.frame])
+  let current ← readEntries (← mkAppM ``Vector.toList #[block.inventory])
   let mut entries ← current.toArray.mapM fun entry => Term.exprToSyntax entry
   let mut facts := fact
   let mut binders : Array Ident := #[]
@@ -371,37 +374,22 @@ def buildKnown
       continue
     let (register, number, _) ← factIdents cell.name "cell"
     let_expr Ty.mk width facet := types[cell.slot]!
-      | throwError "step_if: cannot read the type of %{register}"
+      | throwError "{block.tactic}: cannot read the type of %{register}"
     let width ← Term.exprToSyntax width
     let holds ← match (← whnf facet).constName? with
       | some ``Facet.unsigned => `(Register.HoldsNat $register (.unsigned $width) $number)
       | some ``Facet.signed => `(Register.HoldsInt $register (.signed $width) $number)
-      | _ => throwError "step_if: %{register} holds no number"
+      | _ => throwError "{block.tactic}: %{register} holds no number"
     entries := entries.set! cell.slot (← `(some $register))
     binders := #[register, number] ++ binders
     facts ← `($holds ∧ $facts)
-  let frame ← Term.exprToSyntax frame
+  let frame ← Term.exprToSyntax block.frame
   let body ← `(known = (#v[$entries,*] : Inventory $frame) ∧ $facts)
   let body ← binders.foldrM (init := body) fun binder body => `(∃ $binder:ident, $body)
   `(fun known => $body)
 
-open Lean Meta Elab Tactic in
-elab "step_if" : tactic => withMainContext do
-  let nextIf ← readNextIf
-  let_expr Body.nil _ _ := (← whnf nextIf.rest)
-    | throwError "step_if: there is code after #if, use step_if with"
-  let hNumber := nextIf.hNumber
-  evalTactic (← `(tactic| (
-    refine Body.triple_ite_inventory _ rfl $hNumber
-      (fun hCondition => ?_) (fun hCondition => ?_)
-    <;> simp only [Relation.Accepts] at hCondition)))
-
-open Lean Meta Elab Tactic in
-elab "step_if" " with " fact:term : tactic => focus <| withMainContext do
-  let nextIf ← readNextIf
-  let cells ← readWrittenCells nextIf.frame nextIf.stmt fact
-  let known ← buildKnown nextIf.frame nextIf.inventory cells fact
-  let hNumber := nextIf.hNumber
+open Lean Elab Tactic in
+def knownPatterns (cells : List WrittenCell) : TacticM (Array (TSyntax `rcasesPat)) := do
   let mut binders : Array (TSyntax `rcasesPat) := #[]
   let mut holds : Array (TSyntax `rcasesPat) := #[]
   for cell in cells do
@@ -412,7 +400,26 @@ elab "step_if" " with " fact:term : tactic => focus <| withMainContext do
     else
       let content ← unknownIdent cell
       binders := binders.push (← `(rcasesPat| $content:ident))
-  let patterns := binders.push (← `(rcasesPat| hInventory)) ++ holds.push (← `(rcasesPat| hKnown))
+  return binders.push (← `(rcasesPat| hInventory)) ++ holds
+
+open Lean Meta Elab Tactic in
+elab "step_if" : tactic => withMainContext do
+  let block ← readNextBlock "step_if"
+  let hNumber ← readCondition block
+  let_expr Body.nil _ _ := (← whnf block.rest)
+    | throwError "step_if: there is code after #if, use step_if with"
+  evalTactic (← `(tactic| (
+    refine Body.triple_ite_inventory _ rfl $hNumber
+      (fun hCondition => ?_) (fun hCondition => ?_)
+    <;> simp only [Relation.Accepts] at hCondition)))
+
+open Lean Meta Elab Tactic in
+elab "step_if" " with " fact:term : tactic => focus <| withMainContext do
+  let block ← readNextBlock "step_if"
+  let cells ← readWrittenCells block fact
+  let known ← buildKnown block cells fact
+  let hNumber ← readCondition block
+  let patterns := (← knownPatterns cells).push (← `(rcasesPat| hKnown))
   evalTactic (← `(tactic| (
     refine Body.triple_ite_rest_inventory _ $known rfl $hNumber
       (fun hCondition => ?_) (fun hCondition => ?_) ?_
