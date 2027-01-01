@@ -1223,6 +1223,53 @@ def Posts.iteration {frame : Frame} {depth : Nat}
     | ⟨target + 1, hBound⟩ => Q.continue ⟨target, by omega⟩
 
 
+theorem planLoop_holds
+  {frame : Frame} {depth : Nat}
+  (iteration : (regs : Vector Register frame.vars.length) → SameTypes frame.vars regs →
+    VM (Outcome frame (depth + 1)))
+  (invariant : Frame.Assert frame) (Q : Posts frame depth)
+  (hIteration : ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, invariant regs st →
+    (∀ outcome st' oracle', (iteration regs hTypes).run st oracle = (.ok outcome, st', oracle') →
+      (Q.iteration invariant).on outcome.exit outcome.regs st'))
+  (fuel : Nat)
+:
+  ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, invariant regs st →
+    (∀ outcome st' oracle', (planLoop iteration fuel regs hTypes).run st oracle = (.ok outcome, st', oracle') →
+      Q.on outcome.exit outcome.regs st')
+:= by
+  have hProgress : ∀ (exit : Exit (depth + 1)) regs st, (Q.iteration invariant).on exit regs st →
+      match exit.progress with
+      | .working => invariant regs st
+      | .done outer => Q.on outer regs st := by
+    intro exit regs st hOn
+    rcases exit with _ | ⟨_ | n, h⟩ | ⟨_ | n, h⟩ <;> exact hOn
+  induction fuel with
+  | zero =>
+    intro regs hTypes st oracle hInv outcome st' oracle' hrun
+    simp [show (planLoop iteration 0 regs hTypes).run st oracle = (.error .fuel, st, oracle) from rfl] at hrun
+  | succ fuel ih =>
+    intro regs hTypes st oracle hInv outcome st' oracle' hrun
+    simp only [planLoop] at hrun
+    rw [VM.run_bind] at hrun
+    rcases hStep : (iteration regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
+    cases stepResult with
+    | ok outcome₁ =>
+      simp only [hStep] at hrun
+      have hQiter := hIteration regs hTypes st oracle hInv outcome₁ st₁ oracle₁ hStep
+      obtain ⟨regs₁, exit₁, hTypes₁⟩ := outcome₁
+      have hP := hProgress exit₁ regs₁ st₁ hQiter
+      cases hProg : exit₁.progress with
+      | working =>
+        simp only [hProg] at hrun hP
+        exact ih regs₁ hTypes₁ st₁ oracle₁ hP outcome st' oracle' hrun
+      | done outer =>
+        simp only [hProg, VM.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun hP
+        obtain ⟨rfl, rfl, rfl⟩ := hrun
+        exact hP
+    | error abort =>
+      simp [hStep] at hrun
+
+
 def Body.Triple
   (e : Endian) {frame : Frame} {depth : Nat}
   (P : Frame.Assert frame) (body : Body frame depth) (Q : Posts frame depth)
