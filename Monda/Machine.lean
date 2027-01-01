@@ -1151,18 +1151,18 @@ structure Posts (frame : Frame) (depth : Nat) where
 
 
 def Posts.on {frame : Frame} {depth : Nat}
-  (posts : Posts frame depth) : Exit depth → Frame.Assert frame
-  | .finish => posts.finish
-  | Exit.break target => posts.break target
-  | Exit.continue target => posts.continue target
+  (Q : Posts frame depth) : Exit depth → Frame.Assert frame
+  | .finish => Q.finish
+  | Exit.break target => Q.break target
+  | Exit.continue target => Q.continue target
 
 
 def Body.Triple
   (e : Endian) {frame : Frame} {depth : Nat}
-  (P : Frame.Assert frame) (body : Body frame depth) (Q : Frame.Assert frame)
+  (P : Frame.Assert frame) (body : Body frame depth) (Q : Posts frame depth)
 : Prop :=
   ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
-    (∀ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle') → Q regs'.val st')
+    (∀ regs' st' oracle', (plan e body regs hTypes).run st oracle = (.ok regs', st', oracle') → Q.finish regs'.val st')
 
 
 def Body.AHalts
@@ -1187,7 +1187,7 @@ theorem Body.ahalts_cons
   (stmt : Stmt frame depth) (body : Body frame depth)
 :
   Body.AHalts e P [stmt] →
-  Body.Triple e P [stmt] R →
+  Body.Triple e P [stmt] ⟨R, fun _ _ _ => True, fun _ _ _ => True⟩ →
   Body.AHalts e R body →
   Body.AHalts e P (stmt :: body)
 := by
@@ -1225,9 +1225,9 @@ theorem Body.ahalts_conseq
 
 
 theorem Body.triple_nil
-  (e : Endian) {frame : Frame} {depth : Nat} (P Q : Frame.Assert frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (Q : Posts frame depth)
 :
-  (∀ regs st, P regs st → Q regs st) →
+  (∀ regs st, P regs st → Q.finish regs st) →
   Body.Triple (depth := depth) e P [] Q
 := by
   intro hPQ regs hTypes st oracle hP regs' st' oracle' hrun
@@ -1236,10 +1236,10 @@ theorem Body.triple_nil
   exact hPQ regs st hP
 
 theorem Body.triple_cons
-  (e : Endian) {frame : Frame} {depth : Nat} (P R Q : Frame.Assert frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P R : Frame.Assert frame) (Q : Posts frame depth)
   (stmt : Stmt frame depth) (body : Body frame depth)
 :
-  Body.Triple e P [stmt] R →
+  Body.Triple e P [stmt] { Q with finish := R } →
   Body.Triple e R body Q →
   Body.Triple e P (stmt :: body) Q
 := by
@@ -1260,17 +1260,17 @@ theorem Body.triple_cons
     simp at hrun
 
 theorem Body.triple_conseq
-  (e : Endian) {frame : Frame} {depth : Nat} (P P' Q Q' : Frame.Assert frame)
+  (e : Endian) {frame : Frame} {depth : Nat} (P P' : Frame.Assert frame) (Q Q' : Posts frame depth)
   (body : Body frame depth)
 :
   (∀ regs st, P regs st → P' regs st) →
   Body.Triple e P' body Q' →
-  (∀ regs st, Q' regs st → Q regs st) →
+  (∀ exit regs st, Q'.on exit regs st → Q.on exit regs st) →
   Body.Triple e P body Q
 := by
   intro hPP' hTriple hQ'Q regs hTypes st oracle hP
   intro regs' st' oracle' hrun
-  exact hQ'Q regs' st' (hTriple regs hTypes st oracle (hPP' regs st hP) regs' st' oracle' hrun)
+  exact hQ'Q Exit.finish regs' st' (hTriple regs hTypes st oracle (hPP' regs st hP) regs' st' oracle' hrun)
 
 theorem Body.triple_unwritten
   (e : Endian)
@@ -1281,13 +1281,16 @@ theorem Body.triple_unwritten
   (body : Body frame depth)
   (hUnwritten : slot ∉ Body.outs body)
 :
-  Body.Triple e (fun regs _ => regs[slot] = reg) body (fun regs _ => regs[slot] = reg)
+  Body.Triple e (fun regs _ => regs[slot] = reg) body
+    ⟨fun regs _ => regs[slot] = reg, fun _ regs _ => regs[slot] = reg, fun _ regs _ => regs[slot] = reg⟩
 := by
   match body with
   | [] => exact Body.triple_nil e _ _ fun _ _ hReg => hReg
-  | .op _ :: rest =>
+  | .op op :: rest =>
     simp only [Body.outs, Stmt.outs, List.mem_append, not_or] at hUnwritten
     refine Body.triple_cons e _ _ _ _ _ ?_ (Body.triple_unwritten e rest hUnwritten.2)
+    show Body.Triple e (fun regs _ => regs[slot] = reg) [.op op]
+      ⟨fun regs _ => regs[slot] = reg, fun _ regs _ => regs[slot] = reg, fun _ regs _ => regs[slot] = reg⟩
     grind [Body.Triple, plan, Stmt.plan, Op.plan, VM.run_bind, VM.run_pure,
       Frame.scatter_get_of_not_mem]
   | .ite _ _ _ thenBody elseBody :: rest =>
@@ -1398,6 +1401,11 @@ theorem Fn.ahalts_of_body
   simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hrun]
   rfl
 
+def Fn.posts (f : Fn) (Q : f.Post) : Posts f.frame 0 where
+  finish regs st := Q (Vector.ofFn (Fn.leave f regs)) st
+  «break» _ regs st := Q (Vector.ofFn (Fn.leave f regs)) st
+  «continue» _ _ _ := True
+
 theorem Fn.triple_of_body
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
@@ -1406,7 +1414,7 @@ theorem Fn.triple_of_body
   Body.Triple e
     (fun regs st => ∃ args oracle, regs = (f.enter args oracle).2 ∧ P args st)
     f.body
-    (fun regs st => Q (Vector.ofFn (Fn.leave f regs)) st) →
+    (f.posts Q) →
   Fn.Triple e f P Q
 := by
   intro hFrameTriple args hArgTypes st oracle hP rets st' oracle' hrun
@@ -1471,7 +1479,7 @@ theorem Fn.triple_of_inventory
     Body.Triple e
       (fun regs _ => (Inventory.enter f args).Describes regs)
       f.body
-      (fun regs st' => Q (Vector.ofFn $ Fn.leave f regs) st'))
+      (f.posts Q))
 :
   Fn.Triple e f P Q
 := by
@@ -1491,13 +1499,14 @@ theorem Body.triple_nil_inventory
   (e : Endian) (f : Fn) {depth : Nat}
   (Q : Vector Register f.frame.rets.length → State → Prop)
   {inventory : Inventory f.frame}
+  {breakPost continuePost : Fin (depth + 1) → Frame.Assert f.frame}
   (hPost : ∀ (rets : Vector Register f.frame.rets.length) st,
     Q (Vector.ofFn fun i => (Inventory.leave f inventory i).getD rets[i]) st)
 :
   Body.Triple (depth := depth) e
     (fun regs _ => inventory.Describes regs)
     []
-    (fun regs st => Q (Vector.ofFn $ Fn.leave f regs) st)
+    ⟨(fun regs st => Q (Vector.ofFn $ Fn.leave f regs) st), breakPost, continuePost⟩
 := by
   apply Body.triple_nil
   intro regs st hDescribes
@@ -1522,12 +1531,13 @@ theorem Body.triple_nil_known
   {depth : Nat}
   {inventory : Inventory frame}
   {Known : Inventory frame → Prop}
+  {breakPost continuePost : Fin (depth + 1) → Frame.Assert frame}
   (hKnown : Known inventory)
 :
   Body.Triple (depth := depth) e
     (fun regs _ => inventory.Describes regs)
     []
-    (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs)
+    ⟨(fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs), breakPost, continuePost⟩
 := Body.triple_nil e _ _ fun _ _ hDescribes => ⟨inventory, hKnown, hDescribes⟩
 
 theorem Fn.total_of_triple_ahalts
@@ -1723,7 +1733,7 @@ theorem Body.triple_pure_inventory
   (e : Endian)
   {frame : Frame}
   {depth : Nat}
-  {Q : Frame.Assert frame}
+  {Q : Posts frame depth}
   {rest : Body frame depth}
   {inventory : Inventory frame}
   {op : Op frame}
@@ -1754,7 +1764,7 @@ theorem Body.triple_binary_inventory
   (e : Endian)
   {frame : Frame}
   {depth : Nat}
-  {Q : Frame.Assert frame}
+  {Q : Posts frame depth}
   {rest : Body frame depth}
   {inventory : Inventory frame}
   {op : Op frame}
@@ -1835,7 +1845,7 @@ theorem Body.triple_copy_inventory
   (e : Endian)
   {frame : Frame}
   {depth : Nat}
-  {Q : Frame.Assert frame}
+  {Q : Posts frame depth}
   {rest : Body frame depth}
   {inventory : Inventory frame}
   {op : Op frame}
@@ -1865,7 +1875,7 @@ theorem Body.triple_ite_inventory
   (e : Endian)
   {frame : Frame}
   {depth : Nat}
-  {Q : Frame.Assert frame}
+  {Q : Posts frame depth}
   {inventory : Inventory frame}
   {slot : Slot frame}
   {hNumeric : frame.vars[slot].f ≠ .raw}
@@ -1896,7 +1906,7 @@ theorem Body.triple_ite_rest_inventory
   (e : Endian)
   {frame : Frame}
   {depth : Nat}
-  {Q : Frame.Assert frame}
+  {Q : Posts frame depth}
   {rest : Body frame depth}
   {inventory : Inventory frame}
   {slot : Slot frame}
@@ -1910,10 +1920,10 @@ theorem Body.triple_ite_rest_inventory
   (hNumber : ∀ hNotRaw, condition.toInt hNotRaw = number)
   (hThen : relation.Accepts number →
     Body.Triple e (fun regs _ => inventory.Describes regs) thenBody
-      (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs))
+      { Q with finish := (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs) })
   (hElse : ¬ relation.Accepts number →
     Body.Triple e (fun regs _ => inventory.Describes regs) elseBody
-      (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs))
+      { Q with finish := (fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs) })
   (hRest : ∀ inventory₁, Known inventory₁ →
     Body.Triple e (fun regs _ => inventory₁.Describes regs) rest Q)
 :
