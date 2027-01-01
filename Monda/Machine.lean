@@ -1650,6 +1650,57 @@ def Fn.posts (f : Fn) (invariant : f.Pre) (Q : f.Post) : Posts f.frame 0 where
   «break» _ regs st := Q (Vector.ofFn (Fn.leave f regs)) st
   «continue» _ regs st := invariant (f.arguments regs) st
 
+theorem Fn.satisfies_of_body
+  (e : Endian) (f : Fn) (linkage : Linkage f.frame) (spec : Spec f.frame.signature)
+  (invariant : spec.Witness → f.Pre)
+  (hEnter : ∀ witness (args : Vector Register f.frame.args.length) st,
+    spec.pre () witness args st → invariant witness args st)
+  (hBody : ∀ witness, Body.Triple e linkage
+    (fun regs st => ∃ args oracle, regs = (f.enter args oracle).2 ∧ invariant witness args st)
+    f.body
+    (f.posts (invariant witness) (spec.post () witness)))
+:
+  Fn.Satisfies e f linkage spec
+:= by
+  have hTriple : ∀ witness fuel (args : Vector Register f.frame.args.length)
+      (hArgTypes : SameTypes f.frame.args args) st oracle,
+      invariant witness args st →
+      ∀ outs st' oracle', (f.plan e fuel linkage args hArgTypes).run st oracle = (.ok outs, st', oracle') →
+        spec.post () witness outs.val st' := by
+    intro witness fuel
+    induction fuel with
+    | zero =>
+      intro args hArgTypes st oracle hP outs st' oracle' hrun
+      simp [show (Fn.plan e 0 f linkage args hArgTypes).run st oracle = (.error .fuel, st, oracle) from rfl] at hrun
+    | succ fuel ih =>
+      intro args hArgTypes st oracle hP outs st' oracle' hrun
+      have hTypes := Fn.enter_types f args hArgTypes oracle
+      simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set] at hrun
+      rcases hStep : (Monda.plan e fuel linkage f.body (f.enter args oracle).2 hTypes).run st (f.enter args oracle).1
+        with ⟨stepResult, st₁, oracle₁⟩
+      cases stepResult with
+      | ok outcome =>
+        simp only [hStep] at hrun
+        have hQ := hBody witness fuel (f.enter args oracle).2 hTypes st (f.enter args oracle).1
+          ⟨args, oracle, rfl, hP⟩ outcome st₁ oracle₁ hStep
+        cases hExit : outcome.exit with
+        | finish | «break» _ =>
+          simp only [hExit, VM.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
+          obtain ⟨rfl, rfl, rfl⟩ := hrun
+          rw [hExit] at hQ
+          exact hQ
+        | «continue» target =>
+          simp only [hExit] at hrun
+          rw [hExit] at hQ
+          exact ih (f.arguments outcome.regs) (Fn.arguments_types f outcome.regs outcome.same_types)
+            st₁ oracle₁ hQ outs st' oracle' hrun
+      | error abort =>
+        simp [hStep] at hrun
+  intro fuel params hGuard witness inps hInpTypes st oracle hPre outs st' oracle' hrun
+  have hrun : (Fn.plan e fuel f linkage inps hInpTypes).run st oracle = (Except.ok outs, st', oracle') := hrun
+  exact hTriple witness fuel inps hInpTypes st oracle (hEnter witness inps st hPre) outs st' oracle' hrun
+
+
 theorem Fn.triple_of_body
   (e : Endian) (f : Fn)
   (P : Vector Register f.frame.args.length → State → Prop)
@@ -1661,35 +1712,10 @@ theorem Fn.triple_of_body
     (f.posts P Q)) →
   Fn.Triple e f P Q
 := by
-  intro hFrameTriple linkage fuel
-  induction fuel with
-  | zero =>
-    intro args hArgTypes st oracle hP rets st' oracle' hrun
-    simp [show (Fn.plan e 0 f linkage args hArgTypes).run st oracle = (.error .fuel, st, oracle) from rfl] at hrun
-  | succ fuel ih =>
-    intro args hArgTypes st oracle hP rets st' oracle' hrun
-    have hTypes := Fn.enter_types f args hArgTypes oracle
-    simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set] at hrun
-    rcases hStep : (Monda.plan e fuel linkage f.body (f.enter args oracle).2 hTypes).run st (f.enter args oracle).1
-      with ⟨stepResult, st₁, oracle₁⟩
-    cases stepResult with
-    | ok outcome =>
-      simp only [hStep] at hrun
-      have hQ := hFrameTriple linkage fuel (f.enter args oracle).2 hTypes st (f.enter args oracle).1
-        ⟨args, oracle, rfl, hP⟩ outcome st₁ oracle₁ hStep
-      cases hExit : outcome.exit with
-      | finish | «break» _ =>
-        simp only [hExit, VM.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
-        obtain ⟨rfl, rfl, rfl⟩ := hrun
-        rw [hExit] at hQ
-        exact hQ
-      | «continue» target =>
-        simp only [hExit] at hrun
-        rw [hExit] at hQ
-        exact ih (f.arguments outcome.regs) (Fn.arguments_types f outcome.regs outcome.same_types)
-          st₁ oracle₁ hQ rets st' oracle' hrun
-    | error abort =>
-      simp [hStep] at hrun
+  intro hFrameTriple linkage fuel args hArgTypes st oracle hP rets st' oracle' hrun
+  exact Fn.satisfies_of_body e f linkage (Spec.mk Unit (fun _ _ => P) (fun _ _ => Q))
+    (fun _ => P) (fun _ args st hP => hP) (fun _ => hFrameTriple linkage)
+    fuel () trivial () args hArgTypes st oracle hP rets st' oracle' hrun
 
 
 theorem Fn.triple_conseq
