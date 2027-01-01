@@ -1189,70 +1189,6 @@ def Body.Triple
       Q.on outcome.exit outcome.regs st')
 
 
-def Body.AHalts
-  (e : Endian) {frame : Frame} {depth : Nat}
-  (P : Frame.Assert frame) (body : Body frame depth)
-: Prop :=
-  ∀ regs (hTypes : SameTypes frame.vars regs) st oracle, P regs st →
-    ∃ outcome st' oracle', (plan e body regs hTypes).run st oracle = (.ok outcome, st', oracle') ∧
-      outcome.exit = .finish
-
-
-theorem Body.ahalts_nil
-  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame)
-:
-  Body.AHalts (depth := depth) e P []
-:= by
-  intro regs hTypes st oracle hP
-  exact ⟨⟨regs, .finish, hTypes⟩, st, oracle, rfl, rfl⟩
-
-
-theorem Body.ahalts_cons
-  (e : Endian) {frame : Frame} {depth : Nat} (P R : Frame.Assert frame)
-  (stmt : Stmt frame depth) (body : Body frame depth)
-:
-  Body.AHalts e P [stmt] →
-  Body.Triple e P [stmt] ⟨R, fun _ _ _ => True, fun _ _ _ => True⟩ →
-  Body.AHalts e R body →
-  Body.AHalts e P (stmt :: body)
-:= by
-  intro hAHalts1 hPR hAHalts2 regs hTypes st oracle hP
-  rcases hStep : (stmt.plan e regs hTypes).run st oracle with ⟨stepResult, st₁, oracle₁⟩
-  cases stepResult with
-  | ok outcome₁ =>
-    have hSingletonRun : (plan e [stmt] regs hTypes).run st oracle = (.ok outcome₁, st₁, oracle₁) := by
-      rw [plan_single]; exact hStep
-    obtain ⟨outcome₁', st₁', oracle₁', hrun1, hExit1⟩ := hAHalts1 regs hTypes st oracle hP
-    rw [hSingletonRun] at hrun1
-    simp only [Prod.mk.injEq, Except.ok.injEq] at hrun1
-    obtain ⟨rfl, rfl, rfl⟩ := hrun1
-    have hR := hPR regs hTypes st oracle hP outcome₁ st₁ oracle₁ hSingletonRun
-    rw [hExit1] at hR
-    obtain ⟨outcome', st', oracle', hrun2, hExit2⟩ := hAHalts2 outcome₁.regs outcome₁.same_types st₁ oracle₁ hR
-    refine ⟨outcome', st', oracle', ?_, hExit2⟩
-    simp only [plan, VM.run_bind, hStep, hExit1]
-    exact hrun2
-  | error abort =>
-    exfalso
-    obtain ⟨outcome₁', st₁', oracle₁', hrun1, _⟩ := hAHalts1 regs hTypes st oracle hP
-    have hErrorRun : (plan e [stmt] regs hTypes).run st oracle = (.error abort, st₁, oracle₁) := by
-      rw [plan_single]; exact hStep
-    rw [hErrorRun] at hrun1
-    simp at hrun1
-
-
-theorem Body.ahalts_conseq
-  (e : Endian) {frame : Frame} {depth : Nat} (P P' : Frame.Assert frame)
-  (body : Body frame depth)
-:
-  (∀ regs st, P regs st → P' regs st) →
-  Body.AHalts e P' body →
-  Body.AHalts e P body
-:= by
-  intro hPP' hAHalts regs hTypes st oracle hP
-  exact hAHalts regs hTypes st oracle (hPP' regs st hP)
-
-
 theorem Body.triple_nil
   (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (Q : Posts frame depth)
 :
@@ -1425,30 +1361,6 @@ def Fn.Triple
   ∀ args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
     (∀ rets st' oracle', (f.plan e args hArgTypes).run st oracle = (.ok rets, st', oracle') → Q rets st')
 
-def Fn.AHalts
-  (e : Endian) (f : Fn)
-  (P : Vector Register f.frame.args.length → State → Prop)
-: Prop :=
-  ∀ args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
-    ∃ rets st' oracle', (f.plan e args hArgTypes).run st oracle = (.ok rets, st', oracle')
-
-theorem Fn.ahalts_of_body
-  (e : Endian) (f : Fn)
-  (P : Vector Register f.frame.args.length → State → Prop)
-:
-  Body.AHalts e
-    (fun regs st => ∃ args oracle, regs = (f.enter args oracle).2 ∧ P args st)
-    f.body →
-  Fn.AHalts e f P
-:= by
-  intro hFrameAHalts args hArgTypes st oracle hP
-  have hTypes := Fn.enter_types f args hArgTypes oracle
-  obtain ⟨outcome, st', oracle', hrun, hExit⟩ :=
-    hFrameAHalts (f.enter args oracle).2 hTypes st (f.enter args oracle).1 ⟨args, oracle, rfl, hP⟩
-  refine ⟨Vector.ofFn (Fn.leave f outcome.regs), st', oracle', ?_⟩
-  simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hrun, hExit]
-  rfl
-
 def Fn.posts (f : Fn) (Q : f.Post) : Posts f.frame 0 where
   finish regs st := Q (Vector.ofFn (Fn.leave f regs)) st
   «break» _ regs st := Q (Vector.ofFn (Fn.leave f regs)) st
@@ -1598,21 +1510,6 @@ theorem Body.triple_nil_known
     []
     ⟨(fun regs _ => ∃ inventory₁, Known inventory₁ ∧ inventory₁.Describes regs), breakPost, continuePost⟩
 := Body.triple_nil e _ _ fun _ _ hDescribes => ⟨inventory, hKnown, hDescribes⟩
-
-theorem Fn.total_of_triple_ahalts
-  (e : Endian) (f : Fn)
-  (P : Vector Register f.frame.args.length → State → Prop)
-  (Q : Vector Register f.frame.rets.length → State → Prop)
-  (hTriple : Fn.Triple e f P Q)
-  (hAHalts : Fn.AHalts e f P)
-:
-  ∀ args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
-    ∃ rets st' oracle', (f.plan e args hArgTypes).run st oracle = (.ok rets, st', oracle') ∧ Q rets st'
-:= by
-  intro args hArgTypes st oracle hP
-  obtain ⟨rets, st', oracle', hrun⟩ := hAHalts args hArgTypes st oracle hP
-  exact ⟨rets, st', oracle', hrun, hTriple args hArgTypes st oracle hP rets st' oracle' hrun⟩
-
 
 def Register.SpillsNat (w : Width) (total : Int) (results : Vector Register 2) : Prop :=
   ∃ (word overflow : Register) (word' : Nat) (overflow' : Int),
@@ -1769,24 +1666,6 @@ theorem Register.icarry_holds
   exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_icarry _ _,
     ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩, hOverflow.1, hOverflow.2⟩
 
-
-theorem Body.ahalts_pure
-  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (op : Op frame)
-  (hPure : ∀ inps hInpTypes, ∃ outs,
-    Instruction.plan e op.instr op.params op.property.valid_params inps hInpTypes = pure outs)
-:
-  Body.AHalts (depth := depth) e P [.op op]
-:= by
-  intro regs hTypes st oracle hP
-  obtain ⟨outs, hOuts⟩ := hPure _ (op.inps_fit regs hTypes)
-  have hOutsFit := op.outs_fit outs.val outs.property
-  have hRun : (plan (depth := depth) e [.op op] regs hTypes).run st oracle
-      = (.ok ⟨Frame.scatter regs op.outs (outs.val.cast op.outs_length), .finish,
-          Frame.scatter_sameTypes regs op.outs (outs.val.cast op.outs_length) hTypes hOutsFit⟩,
-          st, oracle) := by
-    simp only [plan, Stmt.plan, Op.plan, VM.run_bind, hOuts]
-    rfl
-  exact ⟨_, st, oracle, hRun, rfl⟩
 
 theorem Body.triple_pure_inventory
   (e : Endian)

@@ -34,25 +34,6 @@ theorem double_u32_spec
   step_finalize
   omega
 
-theorem double_u32_ahalts
-  (e : Endian) (a : Register) (a' : Nat)
-:
-  Fn.AHalts e double_u32 (double_u32_pre a a')
-:= by
-  apply Fn.ahalts_of_body
-  apply Body.ahalts_pure e _ _ (fun _ _ => ⟨_, rfl⟩)
-
-theorem double_u32_total
-  (e : Endian) (st : State) (oracle : Oracle) (a : Register) (a' : Nat)
-  (hArgTypes : SameTypes double_u32.frame.args #v[a])
-:
-  double_u32_pre a a' #v[a] st →
-  ∃ rets st' oracle',
-    (double_u32.plan e #v[a] hArgTypes).run st oracle = (.ok rets, st', oracle') ∧
-    rets[0].HoldsNat .u32 (2 * a')
-:= Fn.total_of_triple_ahalts e double_u32 _ _ (double_u32_spec e a a') (double_u32_ahalts e a a')
-    #v[a] hArgTypes st oracle
-
 theorem double_u32_correct
   (e : Endian) (st st' : State) (oracle oracle' : Oracle) (a b : Register) (a' : Nat)
   (hArgTypes : SameTypes double_u32.frame.args #v[a])
