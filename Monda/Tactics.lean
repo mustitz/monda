@@ -77,6 +77,14 @@ macro_rules
     `(Stmt.ite $slot (by decide) $relation $thenBody $elseBody)
 
 
+syntax "#loop " term : term
+
+macro_rules
+  | `(#loop $body:term) => do
+    let body ← bodyTerm body
+    `(Stmt.loop $body)
+
+
 syntax "#break " num : term
 syntax "#continue " num : term
 

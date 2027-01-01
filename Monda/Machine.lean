@@ -1058,6 +1058,7 @@ inductive Stmt (frame : Frame) : Nat → Type where
   | op {depth : Nat} (op : Op frame) : Stmt frame depth
   | ite {depth : Nat} (slot : Slot frame) (hNumeric : frame.vars[slot].f ≠ .raw)
       (relation : Relation) (thenBody elseBody : Body frame depth) : Stmt frame depth
+  | loop {depth : Nat} (body : Body frame (depth + 1)) : Stmt frame depth
   | «break» {depth : Nat} (target : Fin (depth + 1)) : Stmt frame depth
   | «continue» {depth : Nat} (target : Fin (depth + 1)) : Stmt frame depth
 
@@ -1088,6 +1089,7 @@ def Stmt.plan
     if relation.Accepts number
       then plan e thenBody regs hTypes
       else plan e elseBody regs hTypes
+  | .loop _ => throw .ub
   | Stmt.break _ => throw .ub
   | Stmt.continue _ => throw .ub
 termination_by structural stmt
@@ -1115,6 +1117,7 @@ def Stmt.outs {frame : Frame} {depth : Nat} (stmt : Stmt frame depth) : List (Sl
   match stmt with
   | .op operation => operation.outs
   | .ite _ _ _ thenBody elseBody => Body.outs thenBody ++ Body.outs elseBody
+  | .loop body => Body.outs body
   | Stmt.break _ => []
   | Stmt.continue _ => []
 termination_by structural stmt
@@ -1270,6 +1273,11 @@ theorem Body.triple_unwritten
     split
     · exact Body.triple_unwritten e thenBody hUnwritten.1.1 regs hTypes
     · exact Body.triple_unwritten e elseBody hUnwritten.1.2 regs hTypes
+  | .loop loopBody :: rest =>
+    intro regs hTypes st oracle hP regs' st' oracle' hrun
+    have hEq : (plan e (Stmt.loop loopBody :: rest) regs hTypes).run st oracle = (.error .ub, st, oracle) := rfl
+    rw [hEq] at hrun
+    simp at hrun
   | Stmt.break target :: rest =>
     intro regs hTypes st oracle hP regs' st' oracle' hrun
     have hEq : (plan e (Stmt.break target :: rest) regs hTypes).run st oracle = (.error .ub, st, oracle) := rfl
