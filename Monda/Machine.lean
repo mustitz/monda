@@ -1526,10 +1526,10 @@ def Fn.Triple
   ∀ fuel args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
     (∀ rets st' oracle', (f.plan e fuel args hArgTypes).run st oracle = (.ok rets, st', oracle') → Q rets st')
 
-def Fn.posts (f : Fn) (Q : f.Post) : Posts f.frame 0 where
+def Fn.posts (f : Fn) (invariant : f.Pre) (Q : f.Post) : Posts f.frame 0 where
   finish regs st := Q (Vector.ofFn (Fn.leave f regs)) st
   «break» _ regs st := Q (Vector.ofFn (Fn.leave f regs)) st
-  «continue» _ _ _ := True
+  «continue» _ regs st := invariant (f.arguments regs) st
 
 theorem Fn.triple_of_body
   (e : Endian) (f : Fn)
@@ -1539,7 +1539,7 @@ theorem Fn.triple_of_body
   Body.Triple e
     (fun regs st => ∃ args oracle, regs = (f.enter args oracle).2 ∧ P args st)
     f.body
-    (f.posts Q) →
+    (f.posts P Q) →
   Fn.Triple e f P Q
 := by
   intro hFrameTriple fuel args hArgTypes st oracle hP rets st' oracle' hrun
@@ -1615,7 +1615,7 @@ theorem Fn.triple_of_inventory
     Body.Triple e
       (fun regs _ => (Inventory.enter f args).Describes regs)
       f.body
-      (f.posts Q))
+      (f.posts P Q))
 :
   Fn.Triple e f P Q
 := by
