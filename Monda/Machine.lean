@@ -2001,4 +2001,39 @@ theorem Body.triple_ite_rest_inventory
     exact hRest inventory₁ hKnown fuel regs hTypes st oracle hDescribes regs' st' oracle' hrun
 
 
+theorem Body.triple_loop_inventory
+  (e : Endian)
+  {frame : Frame}
+  {depth : Nat}
+  {Q : Posts frame depth}
+  {rest : Body frame depth}
+  {inventory : Inventory frame}
+  {body : Body frame (depth + 1)}
+  (Invariant : Inventory frame → Prop)
+  (hEnter : Invariant inventory)
+  (hBody : ∀ inventory₁, Invariant inventory₁ →
+    Body.Triple e (fun regs _ => inventory₁.Describes regs) body
+      (Posts.iteration
+        { Q with finish := (fun regs _ => ∃ inventory₂ : Inventory frame,
+            Body.Triple e (fun regs _ => inventory₂.Describes regs) rest Q ∧ inventory₂.Describes regs) }
+        (fun regs _ => ∃ inventory₂ : Inventory frame, Invariant inventory₂ ∧ inventory₂.Describes regs)))
+:
+  Body.Triple e (fun regs _ => inventory.Describes regs) (.loop body :: rest) Q
+:= by
+  refine Body.triple_cons e _
+    (fun regs _ => ∃ inventory₂ : Inventory frame,
+      Body.Triple e (fun regs _ => inventory₂.Describes regs) rest Q ∧ inventory₂.Describes regs)
+    Q _ rest ?hLoop ?hRest
+  case hLoop =>
+    refine Body.triple_conseq e _
+      (fun regs _ => ∃ inventory₂ : Inventory frame, Invariant inventory₂ ∧ inventory₂.Describes regs)
+      _ _ [.loop body] (fun regs st hDesc => ⟨inventory, hEnter, hDesc⟩) ?_ (fun _ _ _ h => h)
+    refine Body.triple_loop e _ _ body ?_
+    intro fuel regs hTypes st oracle ⟨inventory₁, hInv1, hDescribes⟩ outcome st' oracle' hrun
+    exact hBody inventory₁ hInv1 fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+  case hRest =>
+    intro fuel regs hTypes st oracle ⟨inventory₂, hTripleRest, hDescribes⟩ outcome st' oracle' hrun
+    exact hTripleRest fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+
+
 end Monda
