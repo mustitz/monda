@@ -46,7 +46,7 @@ theorem triple_u32_ahalts
   apply Fn.ahalts_of_body
   exact Body.ahalts_cons e _ (fun _ _ => True) _ _
     (Body.ahalts_pure e _ _ (fun _ _ => ⟨_, rfl⟩))
-    (fun regs hTypes st oracle hP regs' st' oracle' hrun => trivial)
+    (fun regs hTypes st oracle hP outcome st' oracle' hrun => by cases outcome.exit <;> trivial)
     (Body.ahalts_pure e _ _ (fun _ _ => ⟨_, rfl⟩))
 
 theorem triple_u32_total
