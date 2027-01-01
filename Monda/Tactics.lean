@@ -77,6 +77,14 @@ macro_rules
     `(Stmt.ite $slot (by decide) $relation $thenBody $elseBody)
 
 
+syntax "#break " num : term
+syntax "#continue " num : term
+
+macro_rules
+  | `(#break $target:num)    => `(Stmt.break ⟨$target, by decide⟩)
+  | `(#continue $target:num) => `(Stmt.continue ⟨$target, by decide⟩)
+
+
 open Lean Elab Term in
 partial def resolveCellNames (legend : Array $ Option String) : Syntax → TermElabM Syntax
   | .node info kind args => do
