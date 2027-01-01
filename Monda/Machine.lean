@@ -1502,14 +1502,20 @@ def Fn.plan
   (e : Endian) (fuel : Nat) (f : Fn)
   (args : Vector Register f.frame.args.length)
   (hArgTypes : SameTypes f.frame.args args)
-: VM (Vector Register f.frame.rets.length) := do
-  let (st, oracle) ← get
-  let entered := f.enter args oracle
-  set (st, entered.1)
-  let outcome ← Monda.plan e fuel f.body entered.2 (Fn.enter_types f args hArgTypes oracle)
-  match outcome.exit with
-  | .finish | Exit.break _ => pure (Vector.ofFn (Fn.leave f outcome.regs))
-  | Exit.continue _ => throw .ub
+: VM (Vector Register f.frame.rets.length) :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+    let (st, oracle) ← get
+    let entered := f.enter args oracle
+    set (st, entered.1)
+    let outcome ← Monda.plan e fuel f.body entered.2 (Fn.enter_types f args hArgTypes oracle)
+    match outcome.exit with
+    | .finish | Exit.break _ => pure (Vector.ofFn (Fn.leave f outcome.regs))
+    | Exit.continue _ =>
+      Fn.plan e fuel f (f.arguments outcome.regs)
+        (Fn.arguments_types f outcome.regs outcome.same_types)
+termination_by structural fuel
 
 
 abbrev Fn.Pre (f : Fn) : Type :=
@@ -1542,42 +1548,35 @@ theorem Fn.triple_of_body
     (f.posts P Q) →
   Fn.Triple e f P Q
 := by
-  intro hFrameTriple fuel args hArgTypes st oracle hP rets st' oracle' hrun
-  have hTypes := Fn.enter_types f args hArgTypes oracle
-  rcases hStep : (Monda.plan e fuel f.body (f.enter args oracle).2 hTypes).run st (f.enter args oracle).1
-    with ⟨stepResult, st₁, oracle₁⟩
-  cases stepResult with
-  | ok outcome =>
-    have hQ := hFrameTriple fuel (f.enter args oracle).2 hTypes st (f.enter args oracle).1
-      ⟨args, oracle, rfl, hP⟩ outcome st₁ oracle₁ hStep
-    cases hExit : outcome.exit with
-    | finish | «break» _ =>
-      have hFullRun :
-          (f.plan e fuel args hArgTypes).run st oracle
-            = (.ok (Vector.ofFn (Fn.leave f outcome.regs)), st₁, oracle₁) := by
-        simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hStep, hExit]
-        rfl
-      rw [hFullRun] at hrun
-      injection hrun with hv hRest
-      injection hRest with hst hOracle
-      injection hv with hv
-      subst hv
-      subst hst
-      subst hOracle
-      rw [hExit] at hQ
-      exact hQ
-    | «continue» target =>
-      exfalso
-      have hFullRun : (f.plan e fuel args hArgTypes).run st oracle = (.error .ub, st₁, oracle₁) := by
-        simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hStep, hExit]
-        rfl
-      rw [hFullRun] at hrun
-      simp at hrun
-  | error abort =>
-    have hFullRun : (f.plan e fuel args hArgTypes).run st oracle = (.error abort, st₁, oracle₁) := by
-      simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set, hStep]
-    rw [hFullRun] at hrun
-    simp at hrun
+  intro hFrameTriple fuel
+  induction fuel with
+  | zero =>
+    intro args hArgTypes st oracle hP rets st' oracle' hrun
+    simp [show (Fn.plan e 0 f args hArgTypes).run st oracle = (.error .fuel, st, oracle) from rfl] at hrun
+  | succ fuel ih =>
+    intro args hArgTypes st oracle hP rets st' oracle' hrun
+    have hTypes := Fn.enter_types f args hArgTypes oracle
+    simp only [Fn.plan, VM.run_bind, VM.run_get, VM.run_set] at hrun
+    rcases hStep : (Monda.plan e fuel f.body (f.enter args oracle).2 hTypes).run st (f.enter args oracle).1
+      with ⟨stepResult, st₁, oracle₁⟩
+    cases stepResult with
+    | ok outcome =>
+      simp only [hStep] at hrun
+      have hQ := hFrameTriple fuel (f.enter args oracle).2 hTypes st (f.enter args oracle).1
+        ⟨args, oracle, rfl, hP⟩ outcome st₁ oracle₁ hStep
+      cases hExit : outcome.exit with
+      | finish | «break» _ =>
+        simp only [hExit, VM.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
+        obtain ⟨rfl, rfl, rfl⟩ := hrun
+        rw [hExit] at hQ
+        exact hQ
+      | «continue» target =>
+        simp only [hExit] at hrun
+        rw [hExit] at hQ
+        exact ih (f.arguments outcome.regs) (Fn.arguments_types f outcome.regs outcome.same_types)
+          st₁ oracle₁ hQ rets st' oracle' hrun
+    | error abort =>
+      simp [hStep] at hrun
 
 
 def Inventory.enter
