@@ -1514,7 +1514,7 @@ def Fn.plan
   (e : Endian) (fuel : Nat) (f : Fn)
   (args : Vector Register f.frame.args.length)
   (hArgTypes : SameTypes f.frame.args args)
-: VM (Vector Register f.frame.rets.length) :=
+: VM { rets : Vector Register f.frame.rets.length // SameTypes f.frame.rets rets } :=
   match fuel with
   | 0 => throw .fuel
   | fuel + 1 => do
@@ -1523,7 +1523,9 @@ def Fn.plan
     set (st, entered.1)
     let outcome ← Monda.plan e fuel f.body entered.2 (Fn.enter_types f args hArgTypes oracle)
     match outcome.exit with
-    | .finish | Exit.break _ => pure (Vector.ofFn (Fn.leave f outcome.regs))
+    | .finish | Exit.break _ =>
+      pure ⟨Vector.ofFn (Fn.leave f outcome.regs),
+        Fn.leave_types f outcome.regs outcome.same_types⟩
     | Exit.continue _ =>
       Fn.plan e fuel f (f.arguments outcome.regs)
         (Fn.arguments_types f outcome.regs outcome.same_types)
@@ -1542,7 +1544,7 @@ def Fn.Triple
   (Q : Vector Register f.frame.rets.length → State → Prop)
 : Prop :=
   ∀ fuel args (hArgTypes : SameTypes f.frame.args args) st oracle, P args st →
-    (∀ rets st' oracle', (f.plan e fuel args hArgTypes).run st oracle = (.ok rets, st', oracle') → Q rets st')
+    (∀ rets st' oracle', (f.plan e fuel args hArgTypes).run st oracle = (.ok rets, st', oracle') → Q rets.val st')
 
 def Fn.posts (f : Fn) (invariant : f.Pre) (Q : f.Post) : Posts f.frame 0 where
   finish regs st := Q (Vector.ofFn (Fn.leave f regs)) st
