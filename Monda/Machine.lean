@@ -2143,9 +2143,9 @@ theorem Body.triple_call_inventory
   (hSatisfied : spec.SatisfiedBy (linkage callee))
   (witness : spec.Witness)
   (inps : Vector Register (frame.callees[callee].inps params).length)
-  (hInps : ∀ i : Fin sources.length,
-    inventory[sources[i]] =
-      some (inps[i.val]'(Nat.lt_of_lt_of_eq i.isLt (Op.inps_length ⟨_, hWF⟩))))
+  (hInps : ∀ i : Fin (frame.callees[callee].inps params).length,
+    inventory[sources[i.val]'(Nat.lt_of_lt_of_eq i.isLt (Op.inps_length ⟨_, hWF⟩).symm)] =
+      some inps[i])
   (hPre : ∀ st, spec.pre params witness inps st)
   (hRest : ∀ outs st, spec.post params witness outs st →
     let updated := Frame.scatter inventory targets (Vector.ofFn fun i : Fin targets.length =>
@@ -2166,48 +2166,28 @@ theorem Body.triple_call_inventory
     intro fuel regs hTypes st oracle ⟨outs, hPost, hDescribesUpdated⟩ outcome st' oracle' hrun
     exact hRest outs st hPost fuel regs hTypes st oracle hDescribesUpdated outcome st' oracle' hrun
   case hPR =>
-    intro fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
+    apply Body.triple_op
+    intro regs hTypes st oracle hDescribes outs st' oracle' hCall
     have hInpsEq : (Frame.gather regs s.inps).cast s.inps_length = inps := by
       apply Vector.ext
       intro j hj
-      have hlen : sources.length = ((Instruction.signature frame s.instr).inps s.params).length :=
-        s.inps_length
-      have hj' : j < sources.length := by omega
-      let i : Fin sources.length := ⟨j, hj'⟩
-      have hEq := hDescribes sources[i] (inps[j]'hj) (hInps i)
+      let i : Fin (frame.callees[callee].inps params).length := ⟨j, hj⟩
+      have hEq := hDescribes (sources[i.val]'(Nat.lt_of_lt_of_eq i.isLt (Op.inps_length s).symm))
+        (inps[i]) (hInps i)
       simp only [Frame.gather, Vector.getElem_cast, Vector.getElem_ofFn]
       exact hEq
     subst hInpsEq
-    have hOpPlanEq :
-      Op.plan e linkage s regs hTypes =
-        (linkage callee params hWF.valid_params ((Frame.gather regs s.inps).cast s.inps_length)
-              (s.inps_fit regs hTypes)) >>=
-          fun outsSig => pure ⟨Frame.scatter regs s.outs (outsSig.val.cast s.outs_length),
-            Frame.scatter_sameTypes regs s.outs (outsSig.val.cast s.outs_length) hTypes
-              (s.outs_fit outsSig.val outsSig.property)⟩ := rfl
-    rw [plan_single, Stmt.plan] at hrun
-    rw [VM.run_bind, hOpPlanEq, VM.run_bind] at hrun
-    rcases hCall : (linkage callee params hWF.valid_params ((Frame.gather regs s.inps).cast s.inps_length)
-      (s.inps_fit regs hTypes)).run st oracle with ⟨result, st₁, oracle₁⟩
-    rw [hCall] at hrun
-    cases result with
-    | error abort => simp at hrun
-    | ok outsSig =>
-      simp only [VM.run_pure] at hrun
-      obtain ⟨rfl, rfl, rfl⟩ := hrun
-      have hPost := hSatisfied params hWF.valid_params witness
-        ((Frame.gather regs s.inps).cast s.inps_length) (s.inps_fit regs hTypes) st oracle
-        (hPre st) outsSig st' oracle' hCall
-      refine ⟨outsSig.val, hPost, ?_⟩
-      have hValEq : (outsSig.val.cast s.outs_length).map some =
-          Vector.ofFn fun i : Fin targets.length =>
-            some (outsSig.val[i.val]'(Nat.lt_of_lt_of_eq i.isLt (Op.outs_length s).symm)) := by
-        apply Vector.ext
-        intro i hi
-        simp only [Vector.getElem_map, Vector.getElem_cast, Vector.getElem_ofFn]
-        rfl
-      rw [← hValEq]
-      exact Inventory.describes_scatter inventory regs targets (outsSig.val.cast s.outs_length) hDescribes
+    have hPost := hSatisfied params hWF.valid_params witness
+      ((Frame.gather regs s.inps).cast s.inps_length) (s.inps_fit regs hTypes) st oracle
+      (hPre st) outs st' oracle' hCall
+    refine ⟨outs.val, hPost, ?_⟩
+    have hValEq : (outs.val.cast s.outs_length).map some =
+        Vector.ofFn fun i : Fin targets.length =>
+          some (outs.val[i.val]'(Nat.lt_of_lt_of_eq i.isLt (Op.outs_length s).symm)) := by
+      apply Vector.ext
+      intro i hi
+      simp only [Vector.getElem_map, Vector.getElem_cast, Vector.getElem_ofFn]
+    exact hValEq ▸ Inventory.describes_scatter inventory regs targets (outs.val.cast s.outs_length) hDescribes
 
 theorem Body.triple_ite_inventory
   (e : Endian)
