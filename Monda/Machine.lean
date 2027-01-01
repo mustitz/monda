@@ -2363,4 +2363,17 @@ structure Program where
       = functions[caller].frame.callees[callee]
 
 
+def Program.linkage
+  (e : Endian) (fuel : Nat) (program : Program)
+  (caller : Fin program.functions.length)
+: Linkage program.functions[caller].frame :=
+  match fuel with
+  | 0 => fun _ _ _ _ _ => throw .fuel
+  | fuel + 1 => fun callee =>
+    let target := program.resolve caller callee
+    program.same_signature caller callee ▸
+      program.functions[target].implementation e fuel (Program.linkage e fuel program target)
+termination_by structural fuel
+
+
 end Monda
