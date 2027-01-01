@@ -198,6 +198,12 @@ def Signature.carry (facet : Facet) : Signature where
   inps   := fun w => [⟨w, facet⟩, .i8]
   outs   := fun w => [⟨w, facet⟩, .i8]
 
+def Signature.fixed (args rets : List Ty) : Signature where
+  Params := Unit
+  guard  := fun _ => True
+  inps   := fun _ => args
+  outs   := fun _ => rets
+
 
 /-- A register value: a machine word, its bytes least significant
 first, regardless of `Endian` — `Endian` only governs the order
@@ -790,6 +796,9 @@ structure Frame where
 
 
 def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.auxs
+
+def Frame.signature (frame : Frame) : Signature :=
+  Signature.fixed frame.args frame.rets
 
 abbrev Slot (frame : Frame) : Type := Fin frame.vars.length
 
