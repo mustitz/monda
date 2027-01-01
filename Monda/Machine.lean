@@ -1075,6 +1075,18 @@ local notation "[" "]" => Body.nil
 local notation "[" stmt "]" => Body.cons stmt Body.nil
 
 
+inductive Exit (depth : Nat) where
+  | finish
+  | «break» (target : Fin (depth + 1))
+  | «continue» (target : Fin (depth + 1))
+
+
+structure Outcome (frame : Frame) (depth : Nat) where
+  regs       : Vector Register frame.vars.length
+  exit       : Exit depth
+  same_types : SameTypes frame.vars regs
+
+
 mutual
 
 def Stmt.plan
