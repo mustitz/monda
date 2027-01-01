@@ -783,9 +783,10 @@ def Instruction.plan (_e : Endian)
 
 
 structure Frame where
-  args : List Ty
-  rets : List Ty
-  auxs : List Ty
+  args    : List Ty
+  rets    : List Ty
+  auxs    : List Ty
+  callees : List Signature := []
 
 
 def Frame.vars (frame : Frame) : List Ty := frame.args ++ frame.rets ++ frame.auxs
