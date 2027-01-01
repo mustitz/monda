@@ -53,9 +53,6 @@ theorem gcd_u32_spec
   step_loop with Nat.gcd x' y' = Nat.gcd left' right' ∧ x' > 0 ∧ y' > 0
   · omega
   · step_next
-    have hRangeX := hX.range
-    have hRangeY := hY.range
-    simp [Width.size] at hRangeX hRangeY
     step_if
     · step_next
       step_finalize
