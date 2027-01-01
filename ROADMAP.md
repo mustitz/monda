@@ -12,6 +12,9 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Proved for add, sub and carry, unsigned and signed: an exact equation on numbers and the range of the overflow
 - `Signature`, `Frame`, `Op`, `Stmt`, `Fn` in `Machine.lean`: instruction signatures, function frame/body, well-formedness of each `Op` via `decide`
 - `ite` in `Stmt` and in `plan`, `#if` in `#fn`
+- `loop`, `break` and `continue` in `Stmt`, `#loop`, `#break` and `#continue` in `#fn`.
+  The loop depth is in the type of `Stmt` and `Body`.
+  They have no semantics, rules or tactics yet.
 - `#fn` builds a `Fn` from frame, `legend` and body, with cell names in `#inst`; examples use it
 - Semantics: `plan` in the `VM` monad, `Fn.plan` for functions.
   `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` are implemented.
@@ -25,7 +28,8 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Example: `Examples/Min_Gen.lean`, function `min_u32`, one `ite` at the end
 - Example: `Examples/Max_Gen.lean`, function `max_i32`, nested `ite` followed by code
 - Example: `Examples/Distance_Gen.lean`, function `distance_u32`, a cell forgotten after `ite`
-- Each example has `_pre`, `_post` and `_spec`.
+- Example: `Examples/GCD_Gen.lean`, function `gcd_u32`, a `loop` with nested `ite`, no specification yet
+- Each example except `gcd_u32` has `_pre`, `_post` and `_spec`.
   `_spec` is proved with the step tactics, then `omega` or `rfl`.
   `double_u32` and `triple_u32` also have `_ahalts`, `_total` and `_correct`.
   `_ahalts` is proved by hand.
@@ -34,7 +38,9 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 
 ## Next steps
 
-- [ ] `Instruction` with `ret`
+- [ ] Semantics of `loop`, `break` and `continue`, with fuel
+- [ ] Tactic `step_loop with`
+- [ ] Specification of `gcd_u32`
 - [ ] Migration of the rest of the old code (migration section in DESIGN.md)
 - [ ] `natAdd` on the new MuVM
 - [ ] Cell names in proofs instead of numbers

@@ -16,13 +16,30 @@ They have their own AST, semantics and primitives on top of MuVM.
 - No `Lang` parameter: there is one MuVM
 - `Instruction` is a machine operation, its `Signature` gives the types of inputs and outputs.
 - `Op` is an instruction with its parameters and cells, checked against the signature.
-- `Stmt` is an `Op` or an `ite`, a body is a list of `Stmt`.
+- `Stmt` is an `Op`, an `ite`, a `loop`, a `break` or a `continue`.
+- `Body` is empty or a `Stmt` and the rest.
+  It is a type of its own.
+  Lean does not accept a list inside `Stmt` with the loop depth in the type.
+  In code it is written in square brackets.
 - `ite` compares one cell with zero: `=`, `<`, `>`, `≤` or `≥`.
   Its branches are bodies over the same frame.
   A `raw` cell is not allowed in the condition.
   In `#fn` it is written `#if %cell < 0 then [...] else [...]`.
   Poison in the condition does not stop the machine, the proof rules do not let it through.
-- Execution is `plan`, a function in the `VM` monad: `ExceptT Stop` over `StateM (State × Oracle)`.
+- `loop` has no condition.
+  Only `break`, or `continue` of an outer loop, leaves it.
+  The end of its body is an implicit `continue`.
+  In `#fn` it is written `#loop [...]`.
+- `break` and `continue` may stand anywhere in a body.
+  In `#fn` they are written `#break 0` and `#continue 0`.
+  The number says which loop: 0 is the innermost one, 1 is the one around it.
+  The last number is the function itself.
+  `break` of the function is a return, `continue` of it is tail recursion.
+  An `ite` has no number, both pass through it.
+- Depth is the number of loops around a statement.
+  It is in the type of `Stmt` and `Body`, the body of a function has depth 0.
+  A number above the depth cannot be written.
+- Execution is `plan`, a function in the `VM` monad: `ExceptT Abort` over `StateM (State × Oracle)`.
 `Fn.plan` puts the arguments into the frame, runs the body with `plan` and takes the results out.
 - Variables are numbered: `Fin q`
 - Cells may have names: `legend` in `Fn`, one optional name per variable.
@@ -39,8 +56,8 @@ They have their own AST, semantics and primitives on top of MuVM.
 - The signature fixes `Width` and `Facet` of all `q` locals.
   Inputs go first, then outputs, then temporaries.
 - Inputs are filled by the caller; all other locals start as poison
-- The body runs; `ret` exits without a value.
-  The end of the body is an implicit `ret`, like `Result` in Pascal.
+- The body runs; `break` of the function exits without a value.
+  The end of the body does the same, like `Result` in Pascal.
 - Functions are monomorphic (for now)
 
 ## Machine
@@ -66,6 +83,8 @@ They have their own AST, semantics and primitives on top of MuVM.
   Random bytes and `alloc` are not used yet.
 - `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` have semantics in `plan`.
 `load`, `store` and `alloc` stop with `ub` for now.
+- `loop`, `break` and `continue` also stop with `ub` for now.
+  A triple says nothing about a run that reaches them.
 - `Endian` is a parameter of a run and does not change during it
 - `copy` moves a register of any type as is.
   Poison marks go with it.
@@ -150,8 +169,7 @@ They have their own AST, semantics and primitives on top of MuVM.
 ### Not migrated
 
 - Rules `add`, `allocOk`, `allocNull`, `load`, `store` → `plan`
-- Control flow `loop`, `brk`, `cont` with the loop depth index.
-  Target: the new `Stmt` and `plan`.
+- Semantics of `loop`, `break` and `continue` → `plan`
 - `Outcome.exitLoop`, rules `loopExit`/`loopAgain`
 - Rules `consNormal`/`consAbrupt` → `plan`
 - `natAdd` and `natAdd_spec` in `Examples/` → after `double`
