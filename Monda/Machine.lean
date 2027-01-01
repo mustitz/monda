@@ -1104,8 +1104,8 @@ def Stmt.plan
       then plan e thenBody regs hTypes
       else plan e elseBody regs hTypes
   | .loop _ => throw .ub
-  | Stmt.break _ => throw .ub
-  | Stmt.continue _ => throw .ub
+  | Stmt.break target => pure ⟨regs, Exit.break target, hTypes⟩
+  | Stmt.continue target => pure ⟨regs, Exit.continue target, hTypes⟩
 termination_by structural stmt
 
 
@@ -1200,6 +1200,30 @@ theorem Body.triple_nil
   obtain ⟨rfl, rfl, rfl⟩ := hrun
   exact hPQ regs st hP
 
+theorem Body.triple_break
+  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (Q : Posts frame depth)
+  (target : Fin (depth + 1)) (rest : Body frame depth)
+:
+  (∀ regs st, P regs st → Q.break target regs st) →
+  Body.Triple e P (Stmt.break target :: rest) Q
+:= by
+  intro hPQ regs hTypes st oracle hP regs' st' oracle' hrun
+  simp [plan, Stmt.plan, VM.run] at hrun
+  obtain ⟨rfl, rfl, rfl⟩ := hrun
+  exact hPQ regs st hP
+
+theorem Body.triple_continue
+  (e : Endian) {frame : Frame} {depth : Nat} (P : Frame.Assert frame) (Q : Posts frame depth)
+  (target : Fin (depth + 1)) (rest : Body frame depth)
+:
+  (∀ regs st, P regs st → Q.continue target regs st) →
+  Body.Triple e P (Stmt.continue target :: rest) Q
+:= by
+  intro hPQ regs hTypes st oracle hP regs' st' oracle' hrun
+  simp [plan, Stmt.plan, VM.run] at hrun
+  obtain ⟨rfl, rfl, rfl⟩ := hrun
+  exact hPQ regs st hP
+
 theorem Body.triple_cons
   (e : Endian) {frame : Frame} {depth : Nat} (P R : Frame.Assert frame) (Q : Posts frame depth)
   (stmt : Stmt frame depth) (body : Body frame depth)
@@ -1289,15 +1313,9 @@ theorem Body.triple_unwritten
     rw [hEq] at hrun
     simp at hrun
   | Stmt.break target :: rest =>
-    intro regs hTypes st oracle hP regs' st' oracle' hrun
-    have hEq : (plan e (Stmt.break target :: rest) regs hTypes).run st oracle = (.error .ub, st, oracle) := rfl
-    rw [hEq] at hrun
-    simp at hrun
+    exact Body.triple_break e _ _ target rest fun _ _ hReg => hReg
   | Stmt.continue target :: rest =>
-    intro regs hTypes st oracle hP regs' st' oracle' hrun
-    have hEq : (plan e (Stmt.continue target :: rest) regs hTypes).run st oracle = (.error .ub, st, oracle) := rfl
-    rw [hEq] at hrun
-    simp at hrun
+    exact Body.triple_continue e _ _ target rest fun _ _ hReg => hReg
 
 structure Fn where
   frame  : Frame
