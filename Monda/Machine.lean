@@ -1134,7 +1134,7 @@ def Stmt.plan
     if relation.Accepts number
       then plan e fuel thenBody regs hTypes
       else plan e fuel elseBody regs hTypes
-  | .loop _ => throw .ub
+  | .loop body => planLoop (fun regs hTypes => plan e fuel body regs hTypes) fuel regs hTypes
   | Stmt.break target => pure ⟨regs, Exit.break target, hTypes⟩
   | Stmt.continue target => pure ⟨regs, Exit.continue target, hTypes⟩
 termination_by structural stmt
@@ -1314,6 +1314,18 @@ theorem Body.triple_continue
   obtain ⟨rfl, rfl, rfl⟩ := hrun
   exact hPQ regs st hP
 
+theorem Body.triple_loop
+  (e : Endian) {frame : Frame} {depth : Nat}
+  (invariant : Frame.Assert frame) (Q : Posts frame depth)
+  (body : Body frame (depth + 1))
+:
+  Body.Triple e invariant body (Q.iteration invariant) →
+  Body.Triple e invariant [.loop body] Q
+:= by
+  intro hBody fuel regs hTypes st oracle hInv outcome st' oracle' hrun
+  simp only [plan_single, Stmt.plan] at hrun
+  exact planLoop_holds _ invariant Q (hBody fuel) fuel regs hTypes st oracle hInv outcome st' oracle' hrun
+
 theorem Body.triple_cons
   (e : Endian) {frame : Frame} {depth : Nat} (P R : Frame.Assert frame) (Q : Posts frame depth)
   (stmt : Stmt frame depth) (body : Body frame depth)
@@ -1398,10 +1410,13 @@ theorem Body.triple_unwritten
     · exact Body.triple_unwritten e thenBody hUnwritten.1.1 fuel regs hTypes
     · exact Body.triple_unwritten e elseBody hUnwritten.1.2 fuel regs hTypes
   | .loop loopBody :: rest =>
-    intro fuel regs hTypes st oracle hP regs' st' oracle' hrun
-    have hEq : (plan e fuel (Stmt.loop loopBody :: rest) regs hTypes).run st oracle = (.error .ub, st, oracle) := rfl
-    rw [hEq] at hrun
-    simp at hrun
+    simp only [Body.outs, Stmt.outs, List.mem_append, not_or] at hUnwritten
+    refine Body.triple_cons e _ _ _ _ _ ?_ (Body.triple_unwritten e rest hUnwritten.2)
+    refine Body.triple_loop e _ _ loopBody ?_
+    refine Body.triple_conseq e _ _ _ _ loopBody (fun _ _ h => h)
+      (Body.triple_unwritten e loopBody hUnwritten.1) ?_
+    intro exit regs st hOn
+    rcases exit with _ | ⟨_ | _, _⟩ | ⟨_ | _, _⟩ <;> exact hOn
   | Stmt.break target :: rest =>
     exact Body.triple_break e _ _ target rest fun _ _ hReg => hReg
   | Stmt.continue target :: rest =>
