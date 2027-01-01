@@ -2353,4 +2353,14 @@ theorem Body.triple_loop_inventory
     exact hTripleRest fuel regs hTypes st oracle hDescribes outcome st' oracle' hrun
 
 
+structure Program where
+  functions : List Fn
+  resolve : (caller : Fin functions.length) →
+    Fin functions[caller].frame.callees.length → Fin functions.length
+  same_signature : ∀ (caller : Fin functions.length)
+      (callee : Fin functions[caller].frame.callees.length),
+    functions[resolve caller callee].frame.signature
+      = functions[caller].frame.callees[callee]
+
+
 end Monda
