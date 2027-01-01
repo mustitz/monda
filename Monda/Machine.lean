@@ -1469,6 +1469,12 @@ def Fn.leave (f : Fn) (regs' : Vector Register f.frame.vars.length)
   regs'[f.frame.args.length + i.val]'(by have := i.isLt; simp [Frame.vars]; omega)
 
 
+def Fn.arguments (f : Fn) (regs : Vector Register f.frame.vars.length)
+: Vector Register f.frame.args.length :=
+  Vector.ofFn fun i =>
+    regs[i.val]'(by have := i.isLt; simp only [Frame.vars, List.length_append]; omega)
+
+
 theorem Fn.enter_types
   (f : Fn)
   (args : Vector Register f.frame.args.length)
@@ -1478,6 +1484,18 @@ theorem Fn.enter_types
   SameTypes f.frame.vars (f.enter args oracle).2
 := SameTypes.cast (List.append_assoc ..).symm
     (SameTypes.append hArgTypes (poisonRegisters_sameTypes oracle.poison _))
+
+
+theorem Fn.arguments_types
+  (f : Fn)
+  (regs : Vector Register f.frame.vars.length)
+  (hTypes : SameTypes f.frame.vars regs)
+:
+  SameTypes f.frame.args (f.arguments regs)
+:= by
+  intro i
+  have h := hTypes ⟨i.val, by simp [Frame.vars]; omega⟩
+  simpa [Fn.arguments, Frame.vars, List.getElem_append_left] using h
 
 
 def Fn.plan
