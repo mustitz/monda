@@ -1774,6 +1774,25 @@ theorem Fn.triple_of_inventory
   obtain ⟨args, oracle', rfl, hPargs⟩ := hP
   exact hBody linkage args st hPargs fuel (f.enter args oracle').2 hTypes st oracle (Inventory.describes_enter f args oracle')
 
+
+theorem Fn.satisfies_of_inventory
+  (e : Endian) (f : Fn) (linkage : Linkage f.frame) (spec : Spec f.frame.signature)
+  (invariant : spec.Witness → f.Pre)
+  (hEnter : ∀ witness (args : Vector Register f.frame.args.length) st,
+    spec.pre () witness args st → invariant witness args st)
+  (hBody : ∀ witness args st, invariant witness args st →
+    Body.Triple e linkage
+      (fun regs _ => (Inventory.enter f args).Describes regs)
+      f.body
+      (f.posts (invariant witness) (spec.post () witness)))
+:
+  Fn.Satisfies e f linkage spec
+:= by
+  apply Fn.satisfies_of_body e f linkage spec invariant hEnter
+  intro witness fuel regs hTypes st oracle hP
+  obtain ⟨args, oracle', rfl, hPargs⟩ := hP
+  exact hBody witness args st hPargs fuel (f.enter args oracle').2 hTypes st oracle (Inventory.describes_enter f args oracle')
+
 def Inventory.leave
   (f : Fn)
   (inventory : Inventory f.frame)
