@@ -1211,6 +1211,18 @@ def Posts.on {frame : Frame} {depth : Nat}
   | Exit.continue target => Q.continue target
 
 
+def Posts.iteration {frame : Frame} {depth : Nat}
+  (Q : Posts frame depth) (invariant : Frame.Assert frame)
+: Posts frame (depth + 1) where
+  finish := invariant
+  «break»
+    | ⟨0, _⟩ => Q.finish
+    | ⟨target + 1, hBound⟩ => Q.break ⟨target, by omega⟩
+  «continue»
+    | ⟨0, _⟩ => invariant
+    | ⟨target + 1, hBound⟩ => Q.continue ⟨target, by omega⟩
+
+
 def Body.Triple
   (e : Endian) {frame : Frame} {depth : Nat}
   (P : Frame.Assert frame) (body : Body frame depth) (Q : Posts frame depth)
