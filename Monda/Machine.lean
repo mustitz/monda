@@ -785,6 +785,10 @@ abbrev Signature.Plan (signature : Signature) : Type :=
        SameTypes (signature.outs params) outs }
 
 
+abbrev Linkage (frame : Frame) : Type :=
+  (callee : Fin frame.callees.length) → Signature.Plan frame.callees[callee]
+
+
 def Instruction.plan.apply
   {firstTy secondTy resultTy : Ty}
   (op : TWord firstTy.w.size → TWord secondTy.w.size → TWord resultTy.w.size × TWord 1)
@@ -798,7 +802,7 @@ def Instruction.plan.apply
   pure ⟨results, hOutTypes⟩
 
 
-def Instruction.plan (_e : Endian) {frame : Frame}
+def Instruction.plan (_e : Endian) {frame : Frame} (linkage : Linkage frame)
   (instr : Instruction) (params : (instr.signature frame).Params)
   (hGuard : (instr.signature frame).guard params)
   (inps : Vector Register ((instr.signature frame).inps params).length)
@@ -813,11 +817,9 @@ def Instruction.plan (_e : Endian) {frame : Frame}
   | .isub, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.isub inps hInpTypes
   | .ucarry, _, _,    inps, hInpTypes => Instruction.plan.apply (secondTy := .i8) TWord.ucarry inps hInpTypes
   | .icarry, _, _,    inps, hInpTypes => Instruction.plan.apply (secondTy := .i8) TWord.icarry inps hInpTypes
+  | .call, ⟨callee, params⟩, hGuard, inps, hInpTypes => linkage callee params hGuard inps hInpTypes
   | _,    _, _,      _,    _         => throw .ub
 
-
-abbrev Linkage (frame : Frame) : Type :=
-  (callee : Fin frame.callees.length) → Signature.Plan frame.callees[callee]
 
 abbrev Slot (frame : Frame) : Type := Fin frame.vars.length
 
@@ -1047,13 +1049,13 @@ theorem Op.inps_fit {frame : Frame} (s : Op frame)
 
 
 def Op.plan
-  (e : Endian) {frame : Frame} (s : Op frame)
+  (e : Endian) {frame : Frame} (linkage : Linkage frame) (s : Op frame)
   (regs : Vector Register frame.vars.length)
   (hTypes : SameTypes frame.vars regs)
 : VM { regs₁ : Vector Register frame.vars.length // SameTypes frame.vars regs₁ } := do
   let inps := (Frame.gather regs s.inps).cast s.inps_length
   let ⟨outs, hOutTypes⟩ ←
-    Instruction.plan e s.instr s.params s.property.valid_params inps (s.inps_fit regs hTypes)
+    Instruction.plan e linkage s.instr s.params s.property.valid_params inps (s.inps_fit regs hTypes)
   have hOutsFit := s.outs_fit outs hOutTypes
   let outs := outs.cast s.outs_length
   pure ⟨Frame.scatter regs s.outs outs,
@@ -1156,7 +1158,7 @@ def Stmt.plan
 : VM (Outcome frame depth) :=
   match stmt with
   | .op operation => do
-    let ⟨regs₁, hTypes₁⟩ ← operation.plan e regs hTypes
+    let ⟨regs₁, hTypes₁⟩ ← operation.plan e linkage regs hTypes
     pure ⟨regs₁, .finish, hTypes₁⟩
   | .ite slot hNumeric relation thenBody elseBody =>
     let number := regs[slot].toInt (by rw [(hTypes slot).same_ty]; exact hNumeric)
