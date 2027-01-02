@@ -198,6 +198,12 @@ def Signature.carry (facet : Facet) : Signature where
   inps   := fun w => [⟨w, facet⟩, .i8]
   outs   := fun w => [⟨w, facet⟩, .i8]
 
+def Signature.mul (facet : Facet) : Signature where
+  Params := Width
+  guard  := fun _ => True
+  inps   := fun w => [⟨w, facet⟩, ⟨w, facet⟩]
+  outs   := fun w => [⟨w, facet⟩, ⟨w, facet⟩]
+
 def Signature.fixed (args rets : List Ty) : Signature where
   Params := Unit
   guard  := fun _ => True
@@ -752,7 +758,7 @@ theorem VM.run_pure {α : Type} (value : α) (st : State) (oracle : Oracle) :
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load | store | alloc | copy | uadd | iadd | usub | isub | ucarry | icarry | call
+  | load | store | alloc | copy | uadd | iadd | usub | isub | ucarry | icarry | umul | imul | call
 
 
 structure Frame where
@@ -795,6 +801,8 @@ def Instruction.signature (frame : Frame) : Instruction → Signature
   | .isub => Signature.arithmetic .signed
   | .ucarry => Signature.carry .unsigned
   | .icarry => Signature.carry .signed
+  | .umul => Signature.mul .unsigned
+  | .imul => Signature.mul .signed
 
 
 abbrev Signature.Plan (signature : Signature) : Type :=
@@ -860,6 +868,14 @@ def Instruction.plan (_e : Endian) {frame : Frame} (linkage : Linkage frame)
   | .isub, _, _,      inps, hInpTypes => Instruction.plan.apply TWord.isub inps hInpTypes
   | .ucarry, _, _,    inps, hInpTypes => Instruction.plan.apply (secondTy := .i8) TWord.ucarry inps hInpTypes
   | .icarry, _, _,    inps, hInpTypes => Instruction.plan.apply (secondTy := .i8) TWord.icarry inps hInpTypes
+  | .umul, w, _,      (inps : Vector Register 2), (hInpTypes : SameTypes [Ty.unsigned w, Ty.unsigned w] inps) =>
+    let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
+    let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
+    pure ⟨Register.umul w inps[0] inps[1] hFirst hSecond, SameTypes.pair ⟨rfl⟩ ⟨rfl⟩⟩
+  | .imul, w, _,      (inps : Vector Register 2), (hInpTypes : SameTypes [Ty.signed w, Ty.signed w] inps) =>
+    let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
+    let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
+    pure ⟨Register.imul w inps[0] inps[1] hFirst hSecond, SameTypes.pair ⟨rfl⟩ ⟨rfl⟩⟩
   | .call, ⟨callee, params⟩, hGuard, inps, hInpTypes => linkage callee params hGuard inps hInpTypes
   | _,    _, _,      _,    _         => throw .ub
 
