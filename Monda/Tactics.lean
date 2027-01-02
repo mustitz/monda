@@ -24,6 +24,13 @@ macro_rules
     `(Stmt.op ⟨⟨$instr, $p, [$inps,*], [$outs,*]⟩, by decide⟩)
 
 
+syntax (name := callStmt) "#call " sepBy(cell, ", ") " := " ident (cell)* : term
+
+macro_rules
+  | `(#call $[$_:cell],* := $callee:ident $[$_:cell]*) =>
+    Lean.Macro.throwErrorAt callee "#call is only allowed inside #fn"
+
+
 declare_syntax_cat relation
 
 syntax "=" : relation
@@ -115,6 +122,43 @@ def readLegendEntry : TSyntax `term → TermElabM (Option String)
   | `(none)      => return none
   | entry        => throwErrorAt entry "legend entry must be a string or none"
 
+open Lean Elab Term in
+partial def resolveCallees (self : Name) : Syntax → StateT (Array Name) TermElabM Syntax
+  | stx@(.node info kind args) => do
+    match stx with
+    | `(#call $[$outs:cell],* := $callee:ident $[$inps:cell]*) => do
+      let known ← get
+      let known := if known.isEmpty then #[self] else known
+      let name ← if callee.getId.eraseMacroScopes.isSuffixOf self
+        then pure self
+        else realizeGlobalConstNoOverloadWithInfo callee
+      let known := if known.contains name then known else known.push name
+      set known
+      let some number := known.idxOf? name
+        | throwErrorAt callee "unknown callee"
+      let number := Syntax.mkNumLit (toString number)
+      let outs ← outs.mapM fun cell => (liftMacroM (cellSlot cell) : TermElabM Term)
+      let inps ← inps.mapM fun cell => (liftMacroM (cellSlot cell) : TermElabM Term)
+      return (← `(Stmt.op ⟨⟨Instruction.call, ⟨⟨$number, by decide⟩, ()⟩, [$inps,*], [$outs,*]⟩, by decide⟩)).raw
+    | _ => return .node info kind (← args.mapM (resolveCallees self))
+  | other => return other
+
+open Lean Meta Elab Term in
+def addCallees (frame : Term) (callees : Array Name) : TermElabM Term := do
+  let written ← whnf (← elabTermAndSynthesize frame (mkConst ``Frame))
+  let_expr Frame.mk args rets auxs manual := written
+    | throwErrorAt frame "cannot read the frame"
+  unless (← whnf manual).isAppOf ``List.nil do
+    throwErrorAt frame "callees are collected from #call, remove them from the frame"
+  let args ← exprToSyntax args
+  let rets ← exprToSyntax rets
+  let auxs ← exprToSyntax auxs
+  let others ← (callees.extract 1 callees.size).mapM fun name =>
+    `(Frame.signature (Fn.frame $(mkCIdent name)))
+  let signatures := #[← `(Signature.fixed $args $rets)] ++ others
+  `({ args := $args, rets := $rets, auxs := $auxs, callees := [$signatures,*] })
+
+
 syntax "#fn " &"frame" " := " term:max &"legend" " := " "#v[" term,* "]" &"body" " := " term:max : term
 
 open Lean Elab Term in
@@ -127,6 +171,13 @@ elab_rules : term
         logErrorAt entry m!"duplicate name in legend"
       legend := legend.push name
     let body : TSyntax `term := ⟨← resolveCellNames legend body⟩
+    let self? ← getDeclName?
+    let (body, callees) ← (resolveCallees (self?.getD .anonymous) body).run #[]
+    let body : TSyntax `term := ⟨body⟩
+    let frame ← if callees.isEmpty then pure frame else do
+      if self?.isNone then
+        throwError "#call needs a named function"
+      addCallees frame callees
     let body ← liftMacroM (bodyTerm body)
     elabTerm (← `(({ frame := $frame, legend := #v[$entries,*], body := $body } : Fn))) none
 
