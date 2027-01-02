@@ -16,11 +16,6 @@ def mod_u32_post
 : mod_u32.Post
   | rets, _ => rets[0].HoldsNat .u32 (dividend' % divisor')
 
-def mod_u32_spec : Spec mod_u32.frame.signature where
-  Witness := Register × Register × Nat × Nat
-  pre := fun _ ⟨dividend, divisor, dividend', divisor'⟩ =>
-    mod_u32_pre dividend divisor dividend' divisor'
-  post := fun _ ⟨_, _, dividend', divisor'⟩ =>
-    mod_u32_post dividend' divisor'
+def mod_u32_spec := #build_spec mod_u32_pre mod_u32_post
 
 end Monda

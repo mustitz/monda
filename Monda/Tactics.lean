@@ -131,6 +131,53 @@ elab_rules : term
     elabTerm (← `(({ frame := $frame, legend := #v[$entries,*], body := $body } : Fn))) none
 
 
+syntax "#build_spec " ident ident : term
+
+open Lean Meta Elab Term in
+def readSpecVariables (condition : Ident) (kind : Name) : TermElabM (Expr × Array (Name × Expr)) := do
+  let type ← inferType (← elabTerm condition none)
+  forallTelescope type fun fvars result => do
+    unless result.isAppOfArity kind 1 do
+      throwErrorAt condition "{condition} must end with {kind} of a function"
+    let entries ← fvars.mapM fun fvar => do
+      let decl ← fvar.fvarId!.getDecl
+      let name := decl.userName
+      let type := decl.type
+      if type.hasFVar then
+        throwErrorAt condition "the type of {name} depends on other variables"
+      return (name, type)
+    return (result.appArg!, entries)
+
+open Lean Meta Elab Term in
+elab_rules : term
+  | `(#build_spec $pre $post) => do
+    let (function, preVariables) ← readSpecVariables pre ``Fn.Pre
+    let (postFunction, postVariables) ← readSpecVariables post ``Fn.Post
+    unless ← isDefEq function postFunction do
+      throwErrorAt post "{pre} and {post} are about different functions"
+    for (name, type) in postVariables do
+      let some (_, preType) := preVariables.find? (·.1 == name)
+        | throwErrorAt post "{name} is not a variable of {pre}"
+      unless ← isDefEq type preType do
+        throwErrorAt post "{name} has different types in {pre} and {post}"
+    let preNames : Array Term := preVariables.map fun (name, _) => mkIdent name
+    let postNames : Array Term := postVariables.map fun (name, _) => mkIdent name
+    let types ← preVariables.mapM fun (_, type) => exprToSyntax type
+    let witness ← match types.back? with
+      | none => `(Unit)
+      | some last => types.pop.foldrM (init := last) fun type rest => `($type × $rest)
+    let pattern ← match preNames with
+      | #[] => `(_)
+      | #[name] => pure name
+      | _ => `(⟨$preNames,*⟩)
+    let function ← exprToSyntax function
+    elabTerm (← `(({
+      Witness := $witness
+      pre := fun _ $pattern => $pre $preNames*
+      post := fun _ $pattern => $post $postNames*
+    } : Spec (Frame.signature (Fn.frame $function))))) none
+
+
 open Lean Meta in
 partial def readEntries (list : Expr) : MetaM (List Expr) := do
   let_expr List.cons _ entry rest := (← whnf list) | return []
