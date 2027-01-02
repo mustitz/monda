@@ -512,6 +512,10 @@ def CWord.umul {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
   let product := w₁.toNat * w₂.toNat
   (CWord.wrap n product, CWord.wrap n (product / 256 ^ n))
 
+def CWord.imul {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  let product := w₁.toInt * w₂.toInt
+  (CWord.iwrap n product, CWord.iwrap n (product.bdiv (256 ^ n)))
+
 def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CByte :=
   CByte.ofSign ((w₁.toNat : Int) - w₂.toNat)
 
@@ -673,6 +677,53 @@ theorem CWord.toNat_umul
     omega
   rw [Nat.mod_eq_of_lt hDivLt]
   exact (Nat.mod_add_div _ _).symm
+
+theorem CWord.toInt_imul
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  w₁.toInt * w₂.toInt =
+    (CWord.imul w₁ w₂).1.toInt
+    + (256 ^ n : Nat) * (CWord.imul w₁ w₂).2.toInt
+:= by
+  simp only [CWord.imul, CWord.toInt_iwrap]
+  have hMin₁ := w₁.minInt_le_toInt
+  have hMax₁ := w₁.toInt_le_maxInt
+  have hMin₂ := w₂.minInt_le_toInt
+  have hMax₂ := w₂.toInt_le_maxInt
+  generalize hA : w₁.toInt = a at *
+  generalize hB : w₂.toInt = b at *
+  clear hA hB w₁ w₂
+  rcases n with _ | n
+  · simp only [CWord.minInt, CWord.maxInt] at hMin₁ hMax₁ hMin₂ hMax₂
+    have ha0 : a = 0 := by omega
+    have hb0 : b = 0 := by omega
+    subst ha0; subst hb0; decide
+  · obtain ⟨half, hEq, hBig⟩ : ∃ half : Nat, 256 ^ (n+1) = 2 * half ∧ 128 ≤ half := by
+      have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
+      exact ⟨128 * 256 ^ n, by rw [Nat.pow_succ]; omega, by omega⟩
+    simp only [CWord.minInt, CWord.maxInt, hEq] at hMin₁ hMax₁ hMin₂ hMax₂ ⊢
+    have hAbsProd : (a*b).natAbs ≤ half*half := by
+      rw [Int.natAbs_mul]; exact Nat.mul_le_mul (by omega) (by omega)
+    have hDecomp := Int.bmod_add_bdiv (a*b) (2*half)
+    have hRBound1 : -(half:Int) ≤ (a*b).bmod (2*half) := by
+      simpa using Int.le_bmod (x:=a*b) (m:=2*half) (by omega)
+    have hRBound2 : (a*b).bmod (2*half) < half := by
+      have := Int.bmod_lt (x:=a*b) (m:=2*half) (by omega); omega
+    generalize hP : a*b = p at *
+    generalize hR : p.bmod (2*half) = r at *
+    generalize hQ : p.bdiv (2*half) = q at *
+    have hQNatAbsLt : q.natAbs < half := by
+      rcases Nat.lt_or_ge q.natAbs half with h | h
+      · exact h
+      · exfalso
+        have hKey : ((2*half:Nat):Int) * q = p - r := by omega
+        have hAbsKey : 2*(half*q.natAbs) = (p - r).natAbs := by
+          rw [← hKey, Int.natAbs_mul, ← Nat.mul_assoc]; congr 1
+        have hContraMul : half*half ≤ half*q.natAbs := Nat.mul_le_mul_left half h
+        have hHalfSq : 128*half ≤ half*half := Nat.mul_le_mul_right half hBig
+        omega
+    rw [Int.bmod_eq_of_le (n := q) (m := 2*half) (by omega) (by omega)]
+    omega
 
 theorem CWord.toInt_ucmp
   {n : Nat} (w₁ w₂ : CWord n)
