@@ -817,4 +817,28 @@ elab "step_call" : tactic => focus <| withMainContext do
   introduceOutputs block op
   setGoals (goals ++ (← getUnsolvedGoals))
 
+open Lean Meta Elab Tactic in
+elab "link_program" : tactic => withMainContext do
+  let_expr Program.Satisfies _ program _ := (← whnfR (← getMainTarget))
+    | throwError "link_program: the goal is not Program.Satisfies"
+  let functions ← readItems (← mkAppM ``Program.functions #[program])
+  let proofs ← functions.toArray.mapM fun function => do
+    let .const name _ := function
+      | throwError "link_program: cannot read the functions of {program}"
+    let proof := name.appendAfter "_satisfies"
+    unless (← getEnv).contains proof do
+      throwError "link_program: {proof} is not found, it must prove {name}"
+    let callees ← readCalleeNames (mkIdent name) name
+    if callees.isEmpty then
+      `(fun linkage _ => $(mkCIdent proof) _ linkage)
+    else
+      let count : Lean.Term := quote callees.size
+      let assumptions ← (Array.range callees.size).mapM fun number =>
+        `(hLinkage ⟨$(quote number),
+          (of_decide_eq_true rfl : ($(quote number) : Nat) < $count)⟩)
+      let hCallees ← liftMacroM (tableTerm assumptions)
+      `(fun linkage hLinkage => $(mkCIdent proof) _ linkage $hCallees)
+  let table ← liftMacroM (tableTerm proofs)
+  evalTactic (← `(tactic| exact Program.satisfies _ _ _ $table))
+
 end Monda
