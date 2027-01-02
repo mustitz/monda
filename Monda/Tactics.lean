@@ -508,6 +508,24 @@ def stepSpill
     compute_inventory)))
 
 open Lean Elab Tactic in
+def stepProduct
+  (cellNames : Array (Option String))
+  (op holds : Name)
+: TacticM Unit := do
+  let op := mkCIdent op
+  let holds := mkCIdent holds
+  let (word, word', hWord) ← factIdents cellNames[0]! "product"
+  let (high, high', hHigh) ← factIdents cellNames[1]! "high"
+  evalTactic (← `(tactic| (
+    refine Body.triple_binary_inventory _ rfl rfl ($op _) _
+      rfl rfl _ _ ?_ ($holds (by assumption) (by assumption)) ?_
+    · intros; exact ⟨_, rfl⟩
+    rintro _ ⟨$word, $high, $word', $high', hResults, $hWord, $hHigh, hRel, hRange, hHighRange⟩
+    subst hResults
+    simp [Width.size, CWord.minInt, CWord.maxInt] at hRel hRange hHighRange
+    compute_inventory)))
+
+open Lean Elab Tactic in
 elab "step_next" : tactic => withMainContext do
   let (instr, cellNames) ← readNextStmt (← getMainTarget)
   match instr with
@@ -517,6 +535,8 @@ elab "step_next" : tactic => withMainContext do
   | ``Instruction.isub => stepSpill cellNames "diff" ``Register.isub ``Register.isub_holds
   | ``Instruction.ucarry => stepSpill cellNames "sum" ``Register.ucarry ``Register.ucarry_holds
   | ``Instruction.icarry => stepSpill cellNames "sum" ``Register.icarry ``Register.icarry_holds
+  | ``Instruction.umul => stepProduct cellNames ``Register.umul ``Register.umul_holds
+  | ``Instruction.imul => stepProduct cellNames ``Register.imul ``Register.imul_holds
   | ``Instruction.copy =>
     evalTactic (← `(tactic| (
       refine Body.triple_copy_inventory _ rfl ?_
