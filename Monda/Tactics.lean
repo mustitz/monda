@@ -509,6 +509,24 @@ def readCellText (frame slot : Expr) : MetaM MessageData := do
       | return m!"%{slot}"
     return m!"%{← whnf number}"
 
+structure NextBlock where
+  tactic    : String
+  frame     : Lean.Expr
+  stmt      : Lean.Expr
+  inventory : Lean.Expr
+  rest      : Lean.Expr
+
+
+open Lean Meta Elab Tactic in
+def readNextBlock (tactic : String) : TacticM NextBlock := do
+  let_expr Body.Triple _ frame _ _ pre body _ := (← whnfCore (← getMainTarget))
+    | throwError "{tactic}: the goal is not a body triple"
+  let_expr Body.cons _ _ stmt rest := (← whnf body)
+    | throwError "{tactic}: no instructions left, use step_finalize"
+  let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
+    | throwError "{tactic}: no inventory in the goal"
+  return { tactic, frame, stmt := ← whnf stmt, inventory := describes.getArg! 1, rest }
+
 open Lean Elab Tactic in
 def stepSpill
   (cellNames : Array (Option String)) (fallback : String)
@@ -546,6 +564,34 @@ def stepProduct
     simp [Width.size, CWord.minInt, CWord.maxInt] at hRel hRange hHighRange
     compute_inventory)))
 
+open Lean Meta Elab Tactic in
+def stepSet (cellName : Option String) : TacticM Unit := do
+  let block ← readNextBlock "step_next"
+  let_expr Stmt.op _ _ op := block.stmt
+    | throwError "step_next: the next statement is not an instruction"
+  let_expr Prod.mk _ _ ty number := (← whnf (mkApp2 (mkConst ``Op.params) block.frame op))
+    | throwError "step_next: cannot read the constant"
+  let_expr Ty.mk _ facet := (← whnf ty)
+    | throwError "step_next: cannot read the type of the constant"
+  let isSigned := (← whnf facet).isConstOf ``Facet.signed
+  let ty ← Term.exprToSyntax ty
+  let number ← Term.exprToSyntax number
+  let (constant, _, hConstant) ← factIdents cellName "constant"
+  if isSigned then
+    evalTactic (← `(tactic|
+      refine Body.triple_set_inventory _ rfl
+        (fun register => Register.HoldsInt register $ty $number)
+        (Register.set_holdsInt (by decide) (by decide)) ?_))
+  else
+    evalTactic (← `(tactic|
+      refine Body.triple_set_inventory _ rfl
+        (fun register => Register.HoldsNat register $ty (Int.toNat $number))
+        (Register.set_holdsNat (by decide) (by decide)) ?_))
+  evalTactic (← `(tactic| (
+    intro $constant:ident $hConstant:ident
+    try simp only [Int.reduceToNat] at $hConstant:ident
+    compute_inventory)))
+
 open Lean Elab Tactic in
 elab "step_next" : tactic => withMainContext do
   let (instr, cellNames) ← readNextStmt (← getMainTarget)
@@ -558,6 +604,7 @@ elab "step_next" : tactic => withMainContext do
   | ``Instruction.icarry => stepSpill cellNames "sum" ``Register.icarry ``Register.icarry_holds
   | ``Instruction.umul => stepProduct cellNames ``Register.umul ``Register.umul_holds
   | ``Instruction.imul => stepProduct cellNames ``Register.imul ``Register.imul_holds
+  | ``Instruction.set => stepSet cellNames[0]!
   | ``Instruction.copy =>
     evalTactic (← `(tactic| (
       refine Body.triple_copy_inventory _ rfl ?_
@@ -583,24 +630,6 @@ elab "step_break" : tactic => withMainContext do
 open Lean Elab Tactic in
 elab "step_continue" : tactic => withMainContext do
   stepJump "continue" ``Body.triple_continue_nil
-
-structure NextBlock where
-  tactic    : String
-  frame     : Lean.Expr
-  stmt      : Lean.Expr
-  inventory : Lean.Expr
-  rest      : Lean.Expr
-
-
-open Lean Meta Elab Tactic in
-def readNextBlock (tactic : String) : TacticM NextBlock := do
-  let_expr Body.Triple _ frame _ _ pre body _ := (← whnfCore (← getMainTarget))
-    | throwError "{tactic}: the goal is not a body triple"
-  let_expr Body.cons _ _ stmt rest := (← whnf body)
-    | throwError "{tactic}: no instructions left, use step_finalize"
-  let some describes := pre.find? (·.isAppOf ``Inventory.Describes)
-    | throwError "{tactic}: no inventory in the goal"
-  return { tactic, frame, stmt := ← whnf stmt, inventory := describes.getArg! 1, rest }
 
 open Lean Meta in
 def readCellContent (block : NextBlock) (slot : Expr) : MetaM Expr := do
