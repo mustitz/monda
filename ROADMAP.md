@@ -22,8 +22,8 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - `Program` is built by `#build_program` from a list of functions.
 - `#fn` builds a `Fn` from frame, `legend` and body, with cell names in `#inst`; examples use it
 - Semantics: `plan` in the `VM` monad, `Fn.plan` for functions.
-  `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry`, `icarry`, `umul` and `imul` are implemented.
-- `Inventory` rules for function entry, `copy`, instructions with two inputs, function exit, `ite` last in a body, `ite` followed by code, the end of a branch, `loop`, `continue` of the function, `call`
+  `copy`, `set`, `uadd`, `iadd`, `usub`, `isub`, `ucarry`, `icarry`, `umul` and `imul` are implemented.
+- `Inventory` rules for function entry, `copy`, `set`, instructions with two inputs, function exit, `ite` last in a body, `ite` followed by code, the end of a branch, `loop`, `continue` of the function, `call`
 - Tactics `step_enter`, `step_next`, `step_if`, `step_if with`, `step_loop with`, `step_break`, `step_continue`, `step_finalize`, `step_call`, `link_program`
 - Example: `Examples/Id_Gen.lean`, function `id_u32`, one `copy`
 - Example: `Examples/Double_Gen.lean`, function `double_u32`, one `uadd`
@@ -39,11 +39,13 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Example: `euclid_program` in `Euclid_Prog.lean`, a program of `euclid_u32` and `mod_u32`
 - Example: `max_fraction_u32` in `MaxFraction_Gen.lean`, `MaxFraction_Spec.lean` and `MaxFraction_Proof.lean`.
   It compares two fractions by `umul`, with early returns.
+- Example: `Examples/Factorial_Gen.lean`, function `factorial_u32`, constants by `set` and a return from inside a `loop`
 - Each function has `_pre` and `_post`.
-  In `mod_u32`, `euclid_u32` and `max_fraction_u32` the `_spec` is a `Spec`, the theorem is `_satisfies`.
+  In `mod_u32`, `euclid_u32`, `max_fraction_u32` and `factorial_u32` the `_spec` is a `Spec`, the theorem is `_satisfies`.
   In the other examples the theorem is `_spec`.
   Theorems are proved with the step tactics, then `omega` or `rfl`.
   `gcd_u32` and `euclid_u32` also need lemmas about `Nat.gcd`.
+  `factorial_u32` also needs lemmas about `factorial`, which is defined next to it.
   `mod_u32` also has `_invariant`, its entry and jump are proved without step tactics.
 - Partial triples for bodies and functions, all over `plan`
 - Proved: if every function satisfies its `Spec` assuming the specs of its callees, the whole program does, with no assumptions

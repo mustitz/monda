@@ -111,7 +111,7 @@ They have their own AST, semantics and primitives on top of MuVM.
   It is separate from `State`, so a precondition cannot refer to it.
   Function entry takes the contents of poison from it.
   Random bytes and `alloc` are not used yet.
-- `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry`, `icarry`, `umul` and `imul` have semantics in `plan`.
+- `copy`, `set`, `uadd`, `iadd`, `usub`, `isub`, `ucarry`, `icarry`, `umul` and `imul` have semantics in `plan`.
 `load`, `store` and `alloc` stop with `ub` for now.
   `call` runs the implementation from `Linkage`.
 - `loop`, `break` and `continue` have semantics in `plan`.
@@ -121,6 +121,12 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `Endian` is a parameter of a run and does not change during it
 - `copy` moves a register of any type as is.
   Poison marks go with it.
+- `set` puts a constant into a cell.
+  It has no inputs, its parameters are a type and a number.
+  A number that does not fit the type is an error at compile time.
+  A pointer type accepts no number.
+  The result is never poisoned.
+  In `#fn` it is written as `#inst %one := set Ty.u32, 1`.
 - Arithmetic computes through `Word.lean`, on poisoned bytes as on any other.
   The sign is in the name of the instruction, its only parameter is the width.
   Add, sub and carry return a word and an `i8` overflow.
@@ -160,6 +166,7 @@ They have their own AST, semantics and primitives on top of MuVM.
   New values are named after `legend` cells: `doubled`, `doubled'`, `hDoubled`.
   `copy` makes no new values.
   Its output cell gets what is known about the input.
+  `set` makes no new number, the fact holds the constant itself: `one`, `hOne`.
   It supports every instruction with semantics in `plan`, except `call`.
 - `step_call` steps over a call.
   It finds the `Witness` itself, from the known facts about the inputs.
