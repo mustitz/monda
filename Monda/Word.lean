@@ -271,6 +271,27 @@ theorem CWord.ofInt_toInt
 :=
   CWord.toInt_inj.mp (CWord.toInt_ofInt n w.toInt _ _)
 
+def CWord.iwrap (n : Nat) (v : Int) : CWord n :=
+  CWord.wrap n (v % (256 ^ n : Nat)).toNat
+
+theorem CWord.toInt_iwrap
+  (n : Nat) (v : Int)
+:
+  (CWord.iwrap n v).toInt = v.bmod (256 ^ n)
+:= by
+  have hPositive : 0 < 256 ^ n := Nat.pow_pos (by decide)
+  have hPositiveInt : (0 : Int) < (256 ^ n : Nat) := by exact_mod_cast hPositive
+  have hModNonneg : 0 ≤ v % (256 ^ n : Nat) := Int.emod_nonneg v (by omega)
+  have hModLt : v % (256 ^ n : Nat) < (256 ^ n : Nat) := Int.emod_lt_of_pos v hPositiveInt
+  have hToNat : ((v % (256 ^ n : Nat)).toNat : Int) = v % (256 ^ n : Nat) :=
+    Int.toNat_of_nonneg hModNonneg
+  have hModLtNat : (v % (256 ^ n : Nat)).toNat < 256 ^ n := by omega
+  unfold CWord.iwrap
+  rw [CWord.toInt, CWord.toNat_wrap, Nat.mod_eq_of_lt hModLtNat, hToNat]
+  unfold Int.bmod
+  dsimp only
+  split <;> split <;> omega
+
 def CByte.ofSign (number : Int) : CByte :=
   if number < 0 then -1
   else if 0 < number then 1
