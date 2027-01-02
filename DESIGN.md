@@ -71,6 +71,25 @@ They have their own AST, semantics and primitives on top of MuVM.
   The end of the body does the same, like `Result` in Pascal.
 - Functions are monomorphic (for now)
 
+## Calls
+
+- `call` is an instruction.
+  Its parameters are the number of a callee and the parameters of that callee.
+- Every function has its own list of callees in `Frame`, a list of `Signature`.
+  A function does not know which program it is part of.
+- In `#fn` a call is written `#call %remainder := mod_u32 %left %right`.
+  `#fn` collects the callees by name.
+  Number 0 is the function itself, the others follow in order of appearance.
+  A function without calls has an empty list.
+- `Linkage` gives an implementation for every callee, a body takes it as a parameter.
+- `Program` is a list of functions and a table `resolve`.
+  The table says which function of the program stands behind a callee.
+  Their signatures must be equal.
+  `#build_program [euclid_u32, mod_u32]` builds the table by name.
+- `Program.linkage` makes a `Linkage` from the functions of a program.
+  Every nested call gets less fuel.
+- The macros do not support mutual recursion yet.
+
 ## Machine
 
 - `CWord n`: `n` clean bytes, a machine number.
@@ -94,6 +113,7 @@ They have their own AST, semantics and primitives on top of MuVM.
   Random bytes and `alloc` are not used yet.
 - `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` have semantics in `plan`.
 `load`, `store` and `alloc` stop with `ub` for now.
+  `call` runs the implementation from `Linkage`.
 - `loop`, `break` and `continue` have semantics in `plan`.
   `continue` of the function jumps to its start, from any depth of loops.
   Argument cells keep what the code put there.
@@ -127,11 +147,20 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `step_enter` enters a function and splits its precondition into facts.
   The precondition must contain `args = #v[...]`.
   It also derives the range of every argument.
+  It works for `Fn.Triple` and `Fn.Satisfies`.
+  For `Fn.Satisfies` the logical variables are named as in the precondition.
 - `step_next` steps over the next instruction.
   New values are named after `legend` cells: `doubled`, `doubled'`, `hDoubled`.
   `copy` makes no new values.
   Its output cell gets what is known about the input.
-  Every instruction with semantics in `plan` is supported.
+  It supports every instruction with semantics in `plan`, except `call`.
+- `step_call` steps over a call.
+  It finds the `Witness` itself, from the known facts about the inputs.
+  A number that no fact gives is an error.
+  What is left of the callee's precondition becomes goals.
+  The output is named after its cell: `remainder`, `hRemainder`.
+  There is no new number, the fact holds the expression from the postcondition.
+  The callee's precondition cannot depend on `State` yet.
 - `step_if` splits a proof into the two branches of an `ite`.
   The number in the condition must be known.
   Without `with` the `ite` must be the last statement, each branch proves the postcondition.
@@ -158,13 +187,26 @@ They have their own AST, semantics and primitives on top of MuVM.
   In a branch or an iteration only the fact from `with` is left to prove.
 - A function with tail recursion needs an invariant on its arguments.
   The precondition does not fit, it is tied to the initial arguments.
-  `Fn.triple_conseq` replaces the precondition with the invariant.
+  `Fn.satisfies_of_inventory` takes the invariant at the entry.
   `Body.triple_nil_arguments` finishes a branch that jumps to the start.
   There are no tactics for these two steps yet.
 - The triple of a function is partial: every finished run satisfies the postcondition.
   It holds for any fuel, so specifications do not mention fuel.
-  Each function has one theorem, `_spec`.
   Termination will be a separate statement.
+- `Spec` is a precondition and a postcondition over a common `Witness`.
+  `Witness` holds the logical variables: registers and numbers.
+  `#build_spec mod_u32_pre mod_u32_post` builds it from the two conditions.
+- `Fn.Satisfies` says that a function with a given `Linkage` satisfies its `Spec`.
+  `Fn.Triple` is stronger, it holds for every `Linkage`.
+- A function with calls is proved from the specs of its callees, not from their bodies.
+  The assumption is `linkage.Satisfies (#callee_specs euclid_u32)`.
+  A recursive function assumes its own `Spec`.
+- `Program.Satisfies` says that every function of a program satisfies its `Spec`.
+  It has no assumptions about callees.
+  `link_program` proves it from the theorems about single functions.
+- The macros find specs and theorems by name.
+  For `mod_u32` they are `mod_u32_spec` and `mod_u32_satisfies`.
+  In the examples without `Spec` the theorem itself is named `_spec`.
 
 ## Migration from the old code
 
@@ -196,7 +238,6 @@ They have their own AST, semantics and primitives on top of MuVM.
   - math layer linked to Lean
   - the full old text is in git history: `DESIGN.md` before this commit
 - The Monda instance in `Basic.lean`: `MondaVar`, `MondaHeap`, `isNull`
-- `call`
 - Polymorphic functions
 
 ### Not migrated
