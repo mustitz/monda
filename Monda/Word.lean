@@ -540,6 +540,16 @@ def TWord.ucarry {n : Nat} [NeZero n] (word : TWord n) (carry : TWord 1) : TWord
 def TWord.icarry {n : Nat} [NeZero n] (word : TWord n) (carry : TWord 1) : TWord n × TWord 1 :=
   TWord.flood CWord.icarry word carry
 
+def TWord.umul {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  let result := CWord.umul w₁.values w₂.values
+  let taint := Taint.ripple w₁.poisoned w₂.poisoned
+  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
+
+def TWord.imul {n : Nat} (w₁ w₂ : TWord n) : TWord n × TWord n :=
+  let result := CWord.imul w₁.values w₂.values
+  let taint := Taint.ripple w₁.poisoned w₂.poisoned
+  (⟨result.1, taint⟩, ⟨result.2, Vector.replicate n (!taint.isClean)⟩)
+
 def TWord.ucmp {n : Nat} (w₁ w₂ : TWord n) : TWord 1 :=
   TWord.trump CWord.ucmp w₁ w₂
 
