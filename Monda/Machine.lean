@@ -451,6 +451,26 @@ def Register.icarry
   Register.apply (.signed w) .i8 (.signed w) TWord.icarry word carry hWordTy hCarryTy
 
 
+def Register.umul
+  (w : Width) (r₁ r₂ : Register)
+  (hTy₁ : r₁.ty = .unsigned w) (hTy₂ : r₂.ty = .unsigned w)
+: Vector Register 2 :=
+  let word₁ : TWord (Ty.unsigned w).w.size := hTy₁ ▸ r₁.word
+  let word₂ : TWord (Ty.unsigned w).w.size := hTy₂ ▸ r₂.word
+  let result := TWord.umul word₁ word₂
+  #v[⟨.unsigned w, result.1⟩, ⟨.unsigned w, result.2⟩]
+
+
+def Register.imul
+  (w : Width) (r₁ r₂ : Register)
+  (hTy₁ : r₁.ty = .signed w) (hTy₂ : r₂.ty = .signed w)
+: Vector Register 2 :=
+  let word₁ : TWord (Ty.signed w).w.size := hTy₁ ▸ r₁.word
+  let word₂ : TWord (Ty.signed w).w.size := hTy₂ ▸ r₂.word
+  let result := TWord.imul word₁ word₂
+  #v[⟨.signed w, result.1⟩, ⟨.signed w, result.2⟩]
+
+
 /-- One allocated block of memory: an array of grains. An unwritten
 grain is poison. -/
 
