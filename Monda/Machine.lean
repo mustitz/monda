@@ -2350,6 +2350,34 @@ theorem Body.triple_copy_inventory
   subst houtcome
   exact Inventory.describes_copy inventory regs source target hDescribes
 
+theorem Body.triple_set_inventory
+  (e : Endian)
+  {frame : Frame}
+  {linkage : Linkage frame}
+  {depth : Nat}
+  {Q : Posts frame depth}
+  {rest : Body frame depth}
+  {inventory : Inventory frame}
+  {op : Op frame}
+  {ty : Ty}
+  {number : Int}
+  {target : Slot frame}
+  (hSet : op.val = ⟨.set, ⟨ty, number⟩, [], [target]⟩)
+  (Facts : Register → Prop)
+  (hFacts : Facts (Register.set ty number))
+  (hRest : ∀ constant, Facts constant →
+    let updated := Frame.scatter inventory [target] #v[some constant]
+    Body.Triple e linkage (fun regs _ => Inventory.Describes updated regs) rest Q)
+:
+  Body.Triple e linkage (fun regs _ => inventory.Describes regs) (.op op :: rest) Q
+:= by
+  obtain ⟨raw, hwf⟩ := op
+  subst hSet
+  refine Body.triple_pure_inventory e [target] #v[Register.set ty number] ?_ ?_
+  · intro fuel regs hTypes st oracle hDescribes
+    exact ⟨_, rfl⟩
+  · simpa using hRest _ hFacts
+
 theorem Body.triple_call_inventory
   (e : Endian)
   {frame : Frame}
