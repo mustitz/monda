@@ -24,6 +24,27 @@ macro_rules
     `(Stmt.op ⟨⟨$instr, $p, [$inps,*], [$outs,*]⟩, by decide⟩)
 
 
+declare_syntax_cat literal
+
+syntax num     : literal
+syntax "-" num : literal
+
+def literalTerm : Lean.TSyntax `literal → Lean.MacroM (Lean.TSyntax `term)
+  | `(literal| $number:num)  => `($number)
+  | `(literal| -$number:num) => `(-$number)
+  | _                        => Lean.Macro.throwUnsupported
+
+
+syntax (name := setStmt) "#inst " cell " := " &"set " term:max ", " literal : term
+
+macro_rules
+  | `(#inst $out:cell := set $ty, $number:literal) => do
+    let out ← cellSlot out
+    let number ← literalTerm number
+    `(Stmt.op ⟨⟨Instruction.set, ⟨$ty, $number⟩, [], [$out]⟩,
+      ⟨(by decide : Ty.Accepts $ty $number), by decide, by decide⟩⟩)
+
+
 syntax (name := callStmt) "#call " sepBy(cell, ", ") " := " ident (cell)* : term
 
 macro_rules
