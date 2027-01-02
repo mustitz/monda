@@ -322,14 +322,42 @@ elab "derive_ranges" : tactic => withMainContext do
   for fact in ← getLCtx do
     deriveRange fact
 
-macro "step_enter" : tactic => `(tactic| (
-  apply Fn.triple_of_inventory
-  intro linkage args st pre
-  repeat obtain ⟨_, pre⟩ : _ ∧ _ := pre
-  subst args
-  try clear st
-  compute_inventory
-  derive_ranges))
+open Lean Meta in
+def readWitnessNames (spec : Expr) : MetaM (Array Name) := do
+  let_expr Spec.mk _ _ pre _ := (← whnf spec)
+    | throwError "step_enter: cannot read {spec}"
+  lambdaBoundedTelescope pre 2 fun binders body => do
+    match ← matchMatcherApp? body with
+    | some matcher =>
+      lambdaTelescope matcher.alts[0]! fun variables _ =>
+        variables.mapM (·.fvarId!.getUserName)
+    | none => (binders.extract 1 2).mapM (·.fvarId!.getUserName)
+
+open Lean Meta Elab Tactic in
+elab "step_enter" : tactic => withMainContext do
+  match_expr (← whnfR (← getMainTarget)) with
+  | Fn.Triple _ _ _ _ =>
+    evalTactic (← `(tactic| (
+      apply Fn.triple_of_inventory
+      intro linkage args st pre)))
+  | Fn.Satisfies _ _ _ spec =>
+    let names := (← readWitnessNames spec).map mkIdent
+    let spec ← Term.exprToSyntax spec
+    let introduce ← match names with
+      | #[name] => `(tactic| intro $name:ident args st pre)
+      | _ => do
+        let patterns ← names.mapM fun name => `(rcasesPat| $name:ident)
+        `(tactic| rintro ⟨$[$patterns],*⟩ args st pre)
+    evalTactic (← `(tactic| (
+      refine Fn.satisfies_of_inventory _ _ _ $spec (Spec.pre $spec ()) (fun _ _ _ pre => pre) ?_
+      $introduce:tactic)))
+  | _ => throwError "step_enter: the goal is neither Fn.Triple nor Fn.Satisfies"
+  evalTactic (← `(tactic| (
+    repeat obtain ⟨_, pre⟩ : _ ∧ _ := pre
+    subst args
+    try clear st
+    compute_inventory
+    derive_ranges)))
 
 macro "step_finalize" : tactic => `(tactic| first
   | (apply Body.triple_nil_inventory
