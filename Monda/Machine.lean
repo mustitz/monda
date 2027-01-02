@@ -2151,6 +2151,19 @@ theorem Register.imul_holds
     ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩⟩
 
 
+theorem Register.set_holdsNat
+  {w : Width} {number : Int}
+  (hMin : 0 ≤ number)
+  (hMax : number < (256 ^ w.size : Nat))
+:
+  (Register.set (.unsigned w) number).HoldsNat (.unsigned w) number.toNat
+:= by
+  refine ⟨rfl, decide_eq_true fun i => Vector.getElem_replicate i.isLt, ?_⟩
+  show (CWord.iwrap w.size number).toNat = number.toNat
+  rw [CWord.iwrap, CWord.toNat_wrap, Int.emod_eq_of_lt hMin hMax]
+  exact Nat.mod_eq_of_lt (by omega)
+
+
 theorem Body.triple_pure_inventory
   (e : Endian)
   {frame : Frame}
