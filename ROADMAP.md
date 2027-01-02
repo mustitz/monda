@@ -16,11 +16,14 @@ Design decisions are in [DESIGN.md](DESIGN.md).
   The loop depth is in the type of `Stmt` and `Body`.
   They have semantics in `plan`, with fuel.
   `continue` of the function is tail recursion.
+- `call` in `Instruction` and in `plan`, `#call` in `#fn`.
+  Every function has its own list of callees in `Frame`.
+- `Program` is built by `#build_program` from a list of functions.
 - `#fn` builds a `Fn` from frame, `legend` and body, with cell names in `#inst`; examples use it
 - Semantics: `plan` in the `VM` monad, `Fn.plan` for functions.
   `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` are implemented.
-- `Inventory` rules for function entry, `copy`, instructions with two inputs, function exit, `ite` last in a body, `ite` followed by code, the end of a branch, `loop`, `continue` of the function
-- Tactics `step_enter`, `step_next`, `step_if`, `step_if with`, `step_loop with`, `step_break`, `step_continue`, `step_finalize`
+- `Inventory` rules for function entry, `copy`, instructions with two inputs, function exit, `ite` last in a body, `ite` followed by code, the end of a branch, `loop`, `continue` of the function, `call`
+- Tactics `step_enter`, `step_next`, `step_if`, `step_if with`, `step_loop with`, `step_break`, `step_continue`, `step_finalize`, `step_call`, `link_program`
 - Example: `Examples/Id_Gen.lean`, function `id_u32`, one `copy`
 - Example: `Examples/Double_Gen.lean`, function `double_u32`, one `uadd`
 - Example: `Examples/Triple_Gen.lean`, function `triple_u32`, two `uadd` in sequence
@@ -30,12 +33,17 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Example: `Examples/Max_Gen.lean`, function `max_i32`, nested `ite` followed by code
 - Example: `Examples/Distance_Gen.lean`, function `distance_u32`, a cell forgotten after `ite`
 - Example: `Examples/GCD_Gen.lean`, function `gcd_u32`, a `loop` with nested `ite` and a `break`
-- Example: `Examples/Mod_Gen.lean`, function `mod_u32`, tail recursion by `continue` of the function
-- Each example has `_pre`, `_post` and `_spec`.
-  `_spec` is proved with the step tactics, then `omega` or `rfl`.
-  `gcd_u32` also needs lemmas about `Nat.gcd`.
+- Example: `mod_u32` in `Mod_Gen.lean`, `Mod_Spec.lean` and `Mod_Proof.lean`, tail recursion by `continue` of the function
+- Example: `euclid_u32` in `Euclid_Gen.lean`, `Euclid_Spec.lean` and `Euclid_Proof.lean`, recursion and a call of `mod_u32`
+- Example: `euclid_program` in `Euclid_Prog.lean`, a program of `euclid_u32` and `mod_u32`
+- Each function has `_pre` and `_post`.
+  In `mod_u32` and `euclid_u32` the `_spec` is a `Spec`, the theorem is `_satisfies`.
+  In the other examples the theorem is `_spec`.
+  Theorems are proved with the step tactics, then `omega` or `rfl`.
+  `gcd_u32` and `euclid_u32` also need lemmas about `Nat.gcd`.
   `mod_u32` also has `_invariant`, its entry and jump are proved without step tactics.
 - Partial triples for bodies and functions, all over `plan`
+- Proved: if every function satisfies its `Spec` assuming the specs of its callees, the whole program does, with no assumptions
 - Machine numbers of `n` bytes in `Word.lean`: add, sub, carry and compare, unsigned and signed, with theorems
 
 ## Next steps
@@ -46,6 +54,5 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 
 ## Deferred
 
-- `call`
 - Polymorphic functions
 - The Monda language
