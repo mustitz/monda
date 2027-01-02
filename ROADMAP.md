@@ -10,6 +10,7 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - `Oracle` next to `State`, a `Tape` each for random, alloc and poison; only poison is used so far
 - Proved: `alloc` and `free` preserve `State.WF`; `alloc` gives a fresh block
 - Proved for add, sub and carry, unsigned and signed: an exact equation on numbers and the range of the overflow
+- Proved for mul, unsigned and signed: an exact equation on numbers
 - `Signature`, `Frame`, `Op`, `Stmt`, `Fn` in `Machine.lean`: instruction signatures, function frame/body, well-formedness of each `Op` via `decide`
 - `ite` in `Stmt` and in `plan`, `#if` in `#fn`
 - `loop`, `break` and `continue` in `Stmt`, `#loop`, `#break` and `#continue` in `#fn`.
@@ -21,7 +22,7 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - `Program` is built by `#build_program` from a list of functions.
 - `#fn` builds a `Fn` from frame, `legend` and body, with cell names in `#inst`; examples use it
 - Semantics: `plan` in the `VM` monad, `Fn.plan` for functions.
-  `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` are implemented.
+  `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry`, `icarry`, `umul` and `imul` are implemented.
 - `Inventory` rules for function entry, `copy`, instructions with two inputs, function exit, `ite` last in a body, `ite` followed by code, the end of a branch, `loop`, `continue` of the function, `call`
 - Tactics `step_enter`, `step_next`, `step_if`, `step_if with`, `step_loop with`, `step_break`, `step_continue`, `step_finalize`, `step_call`, `link_program`
 - Example: `Examples/Id_Gen.lean`, function `id_u32`, one `copy`
@@ -36,15 +37,17 @@ Design decisions are in [DESIGN.md](DESIGN.md).
 - Example: `mod_u32` in `Mod_Gen.lean`, `Mod_Spec.lean` and `Mod_Proof.lean`, tail recursion by `continue` of the function
 - Example: `euclid_u32` in `Euclid_Gen.lean`, `Euclid_Spec.lean` and `Euclid_Proof.lean`, recursion and a call of `mod_u32`
 - Example: `euclid_program` in `Euclid_Prog.lean`, a program of `euclid_u32` and `mod_u32`
+- Example: `max_fraction_u32` in `MaxFraction_Gen.lean`, `MaxFraction_Spec.lean` and `MaxFraction_Proof.lean`.
+  It compares two fractions by `umul`, with early returns.
 - Each function has `_pre` and `_post`.
-  In `mod_u32` and `euclid_u32` the `_spec` is a `Spec`, the theorem is `_satisfies`.
+  In `mod_u32`, `euclid_u32` and `max_fraction_u32` the `_spec` is a `Spec`, the theorem is `_satisfies`.
   In the other examples the theorem is `_spec`.
   Theorems are proved with the step tactics, then `omega` or `rfl`.
   `gcd_u32` and `euclid_u32` also need lemmas about `Nat.gcd`.
   `mod_u32` also has `_invariant`, its entry and jump are proved without step tactics.
 - Partial triples for bodies and functions, all over `plan`
 - Proved: if every function satisfies its `Spec` assuming the specs of its callees, the whole program does, with no assumptions
-- Machine numbers of `n` bytes in `Word.lean`: add, sub, carry and compare, unsigned and signed, with theorems
+- Machine numbers of `n` bytes in `Word.lean`: add, sub, carry, mul and compare, unsigned and signed, with theorems
 
 ## Next steps
 

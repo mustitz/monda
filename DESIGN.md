@@ -111,7 +111,7 @@ They have their own AST, semantics and primitives on top of MuVM.
   It is separate from `State`, so a precondition cannot refer to it.
   Function entry takes the contents of poison from it.
   Random bytes and `alloc` are not used yet.
-- `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry` and `icarry` have semantics in `plan`.
+- `copy`, `uadd`, `iadd`, `usub`, `isub`, `ucarry`, `icarry`, `umul` and `imul` have semantics in `plan`.
 `load`, `store` and `alloc` stop with `ub` for now.
   `call` runs the implementation from `Linkage`.
 - `loop`, `break` and `continue` have semantics in `plan`.
@@ -123,7 +123,7 @@ They have their own AST, semantics and primitives on top of MuVM.
   Poison marks go with it.
 - Arithmetic computes through `Word.lean`, on poisoned bytes as on any other.
   The sign is in the name of the instruction, its only parameter is the width.
-  Every instruction returns a word and an `i8` overflow.
+  Add, sub and carry return a word and an `i8` overflow.
   The overflow is 1 above the range, -1 below it and 0 if the result fits.
   The word is poisoned from the first poisoned byte up.
   The overflow is poisoned if any input byte is.
@@ -131,6 +131,13 @@ They have their own AST, semantics and primitives on top of MuVM.
 - `ucarry` and `icarry` add an `i8` carry to a word.
   A poisoned carry poisons the whole word.
   Together with the four above they add and subtract numbers of any length.
+- `umul` and `imul` multiply two words of the same type and return two words of that type.
+  The first is the result, the second is the high word.
+  Together they give the exact product: `a * b = word + 256 ^ size * high`.
+  The high word is 0 exactly when the product fits the type.
+  In `imul` both words are signed.
+  The result is poisoned from the first poisoned byte up.
+  The whole high word is poisoned if any input byte is.
 
 ## Proofs
 
