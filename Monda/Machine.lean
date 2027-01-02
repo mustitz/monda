@@ -2164,6 +2164,22 @@ theorem Register.set_holdsNat
   exact Nat.mod_eq_of_lt (by omega)
 
 
+theorem Register.set_holdsInt
+  {w : Width} {number : Int}
+  (hMin : CWord.minInt w.size ≤ number)
+  (hMax : number ≤ CWord.maxInt w.size)
+:
+  (Register.set (.signed w) number).HoldsInt (.signed w) number
+:= by
+  refine ⟨rfl, decide_eq_true fun i => Vector.getElem_replicate i.isLt, ?_⟩
+  show (CWord.iwrap w.size number).toInt = number
+  rw [CWord.toInt_iwrap]
+  unfold CWord.minInt at hMin
+  unfold CWord.maxInt at hMax
+  have hPositive : 0 < 256 ^ w.size := Nat.pow_pos (by decide)
+  exact Int.bmod_eq_of_le (by omega) (by omega)
+
+
 theorem Body.triple_pure_inventory
   (e : Endian)
   {frame : Frame}
