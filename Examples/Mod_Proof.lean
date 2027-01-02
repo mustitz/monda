@@ -9,18 +9,14 @@ def mod_u32_invariant
     mod_u32_pre left right left' right' args st
     ∧ left' % right' = dividend' % divisor'
 
-theorem mod_u32_spec
-  (e : Endian) (dividend divisor : Register) (dividend' divisor' : Nat)
-:
-  Fn.Triple e mod_u32 (mod_u32_pre dividend divisor dividend' divisor')
-    (mod_u32_post dividend' divisor')
+theorem mod_u32_satisfies (e : Endian) (linkage : Linkage mod_u32.frame)
+: Fn.Satisfies e mod_u32 linkage mod_u32_spec
 := by
-  refine Fn.triple_conseq e mod_u32 _ (mod_u32_invariant dividend' divisor') _ _
-    ?_ ?_ (fun _ _ hPost => hPost)
-  · intro args st hPre
+  apply Fn.satisfies_of_inventory e mod_u32 linkage mod_u32_spec
+    (fun ⟨_, _, dividend', divisor'⟩ => mod_u32_invariant dividend' divisor')
+  · rintro ⟨dividend, divisor, dividend', divisor'⟩ args st hPre
     exact ⟨dividend, divisor, dividend', divisor', hPre, rfl⟩
-  · apply Fn.triple_of_inventory
-    rintro linkage args st ⟨left, right, left', right', ⟨rfl, hLeft, hRight, hPositive⟩, hSame⟩
+  · rintro ⟨_, _, dividend', divisor'⟩ args st ⟨left, right, left', right', ⟨rfl, hLeft, hRight, hPositive⟩, hSame⟩
     clear st
     compute_inventory
     derive_ranges
