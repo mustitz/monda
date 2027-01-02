@@ -477,6 +477,10 @@ def Register.imul
   #v[⟨.signed w, result.1⟩, ⟨.signed w, result.2⟩]
 
 
+def Register.set (t : Ty) (number : Int) : Register :=
+  ⟨t, ⟨CWord.iwrap t.w.size number, Vector.replicate _ false⟩⟩
+
+
 /-- One allocated block of memory: an array of grains. An unwritten
 grain is poison. -/
 
