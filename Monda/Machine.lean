@@ -2390,16 +2390,20 @@ def Program.calleeSpecs (program : Program)
   program.same_signature caller callee ▸ specs (program.resolve caller callee)
 
 
+def Program.Satisfies
+  (e : Endian) (program : Program)
+  (specs : (index : Fin program.functions.length) → Spec program.functions[index].frame.signature)
+: Prop :=
+  ∀ fuel index,
+    Fn.Satisfies e program.functions[index] (program.linkage e fuel index) (specs index)
+
 theorem Program.satisfies
   (e : Endian) (program : Program)
   (specs : (index : Fin program.functions.length) → Spec program.functions[index].frame.signature)
   (hFunctions : ∀ index (linkage : Linkage program.functions[index].frame),
     linkage.Satisfies (program.calleeSpecs specs index) →
     Fn.Satisfies e program.functions[index] linkage (specs index))
-:
-  ∀ fuel index,
-    Fn.Satisfies e program.functions[index] (program.linkage e fuel index) (specs index)
-:= by
+: program.Satisfies e specs := by
   have hCast : ∀ {sig1 sig2 : Signature} (h : sig1 = sig2)
       (spec : Spec sig1) (impl : sig1.Plan),
       spec.SatisfiedBy impl → (h ▸ spec).SatisfiedBy (h ▸ impl) := by
@@ -2424,6 +2428,7 @@ theorem Program.satisfies
         (program.linkage e (fuel + 1) index callee)
       unfold Program.calleeSpecs Program.linkage
       exact hCast (program.same_signature index callee) _ _ hSat
+  unfold Program.Satisfies
   intro fuel index
   exact hFunctions index (program.linkage e fuel index) (hLinkage fuel index)
 

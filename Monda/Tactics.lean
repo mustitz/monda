@@ -256,14 +256,14 @@ def unexpandCalleeSpecs : Unexpander
   | _ => throw ()
 
 open Lean Meta in
-partial def readCallees (callees : Expr) : MetaM (List Expr) := do
-  let_expr List.cons _ callee rest := (← whnf callees) | return []
-  return callee :: (← readCallees rest)
+partial def readItems (list : Expr) : MetaM (List Expr) := do
+  let_expr List.cons _ item rest := (← whnf list) | return []
+  return item :: (← readItems rest)
 
 open Lean Meta Elab Term in
 def readCalleeNames (function : Ident) (name : Name) : TermElabM (Array Name) := do
   let frame ← mkAppM ``Fn.frame #[mkConst name]
-  let callees ← readCallees (← mkAppM ``Frame.callees #[frame])
+  let callees ← readItems (← mkAppM ``Frame.callees #[frame])
   let mut names : Array Name := #[]
   for callee in callees do
     if names.isEmpty then
@@ -279,14 +279,17 @@ def readCalleeNames (function : Ident) (name : Name) : TermElabM (Array Name) :=
   return names
 
 open Lean Meta Elab Term in
+def findSpec (place : Ident) (function : Name) : TermElabM Term := do
+  let spec := function.appendAfter "_spec"
+  unless (← getEnv).contains spec do
+    throwErrorAt place "{spec} is not found, it must be the Spec of {function}"
+  return mkCIdent spec
+
+open Lean Meta Elab Term in
 elab_rules : term
   | `(#callee_specs $function) => do
     let name ← realizeGlobalConstNoOverloadWithInfo function
-    let specs ← (← readCalleeNames function name).mapM fun calleeName => do
-      let spec := calleeName.appendAfter "_spec"
-      unless (← getEnv).contains spec do
-        throwErrorAt function "{spec} is not found, it is needed for the callees of {name}"
-      return (mkCIdent spec : Term)
+    let specs ← (← readCalleeNames function name).mapM (findSpec function)
     let table ← liftMacroM (tableTerm specs)
     elabTerm (← `(Fn.calleeSpecs $(mkCIdent name) $table)) none
 
@@ -317,6 +320,32 @@ elab_rules : term
       resolve := $resolve
       same_signature := $sameSignature
     } : Program))) none
+
+
+def Program.specs (program : Program)
+  (specs : (index : Fin program.functions.length) → Spec program.functions[index].frame.signature)
+: (index : Fin program.functions.length) → Spec program.functions[index].frame.signature :=
+  specs
+
+syntax "#program_specs " ident : term
+
+open Lean PrettyPrinter in
+@[app_unexpander Program.specs]
+def unexpandProgramSpecs : Unexpander
+  | `($(_) $program:ident $_) => `(#program_specs $program)
+  | _ => throw ()
+
+open Lean Meta Elab Term in
+elab_rules : term
+  | `(#program_specs $program) => do
+    let name ← realizeGlobalConstNoOverloadWithInfo program
+    let functions ← readItems (← mkAppM ``Program.functions #[mkConst name])
+    let specs ← functions.toArray.mapM fun function => do
+      let .const functionName _ := function
+        | throwErrorAt program "cannot read the functions of {name}"
+      findSpec program functionName
+    let table ← liftMacroM (tableTerm specs)
+    elabTerm (← `(Program.specs $(mkCIdent name) $table)) none
 
 
 open Lean Meta in
