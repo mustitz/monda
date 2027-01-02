@@ -679,6 +679,40 @@ def closeByFacts (goals : List MVarId) (accepts : Expr → Bool) : MetaM (List M
     return !(← goal.assumptionCore)
 
 open Lean Meta Elab Tactic in
+def introduceOutputs (block : NextBlock) (op : Expr) : TacticM Unit := do
+  let slots ← readEntries (mkApp2 (mkConst ``Op.outs) block.frame op)
+  let outputs ← slots.toArray.mapM fun slot => do
+    factIdents (← readCellName block.frame slot) "result"
+  let registers := outputs.map fun (register, _, _) => register
+  let equality ← `(outs = (#v[$registers,*] : Vector Register _))
+  let known ← registers.foldrM (init := equality) fun register rest =>
+    `(∃ $register:ident, $rest)
+  let hVector ← `((Vector.ofFn_getElem (xs := outs)).symm)
+  let proof ← registers.foldrM (init := hVector) fun _ rest => `(⟨_, $rest⟩)
+  evalTactic (← `(tactic| (
+    intro outs
+    have hOuts : $known := $proof)))
+  for register in registers do
+    evalTactic (← `(tactic| obtain ⟨$register:ident, hOuts⟩ := hOuts))
+  evalTactic (← `(tactic| (
+    subst hOuts
+    intro st post
+    repeat obtain ⟨_, post⟩ : _ ∧ _ := post)))
+  for (register, _, hRegister) in outputs do
+    evalTactic (← `(tactic| first
+      | (rename Register.HoldsNat $register _ _ => $hRegister
+         change Register.HoldsNat $register _ _ at $hRegister:ident)
+      | (rename Register.HoldsInt $register _ _ => $hRegister
+         change Register.HoldsInt $register _ _ at $hRegister:ident)
+      | skip))
+    withMainContext do
+      if let some fact := (← getLCtx).findFromUserName? hRegister.getId then
+        deriveRange fact
+  evalTactic (← `(tactic| (
+    try clear st
+    compute_inventory)))
+
+open Lean Meta Elab Tactic in
 def readCalleeSpecs : TacticM (Expr × Expr) := do
   for fact in ← getLCtx do
     let_expr Linkage.Satisfies _ _ specs := (← instantiateMVars fact.type)
@@ -725,7 +759,7 @@ elab "step_call" : tactic => focus <| withMainContext do
       throwError "step_call: cannot find {name} of {spec} among the facts"
   let goals ← closeByFacts goals fun _ => true
   setGoals [restGoal]
-  evalTactic (← `(tactic| intro outs st post))
+  introduceOutputs block op
   setGoals (goals ++ (← getUnsolvedGoals))
 
 end Monda
