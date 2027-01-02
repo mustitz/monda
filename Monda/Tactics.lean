@@ -229,6 +229,17 @@ elab_rules : term
     } : Spec (Frame.signature (Fn.frame $function))))) none
 
 
+open Lean in
+def tableTerm (entries : Array Term) : MacroM Term := do
+  let mut patterns : Array Term := #[]
+  for number in [0:entries.size] do
+    patterns := patterns.push (← `(⟨$(quote number), _⟩))
+  let count : Term := quote entries.size
+  patterns := patterns.push (← `(⟨number + $count, hBound⟩))
+  let impossible ← `(absurd (show number + $count < $count from hBound) (by omega))
+  let entries := entries.push impossible
+  `(fun index => match index with $[| $patterns => $entries]*)
+
 def Fn.calleeSpecs (f : Fn)
   (specs : (callee : Fin f.frame.callees.length) → Spec f.frame.callees[callee])
 : (callee : Fin f.frame.callees.length) → Spec f.frame.callees[callee] :=
@@ -248,37 +259,34 @@ partial def readCallees (callees : Expr) : MetaM (List Expr) := do
   return callee :: (← readCallees rest)
 
 open Lean Meta Elab Term in
+def readCalleeNames (function : Ident) (name : Name) : TermElabM (Array Name) := do
+  let frame ← mkAppM ``Fn.frame #[mkConst name]
+  let callees ← readCallees (← mkAppM ``Frame.callees #[frame])
+  let mut names : Array Name := #[]
+  for callee in callees do
+    if names.isEmpty then
+      names := names.push name
+      continue
+    let_expr Frame.signature calleeFrame := callee
+      | throwErrorAt function "cannot read callee {names.size} of {name}"
+    let_expr Fn.frame calleeFunction := calleeFrame
+      | throwErrorAt function "cannot read callee {names.size} of {name}"
+    let .const calleeName _ := calleeFunction
+      | throwErrorAt function "cannot read callee {names.size} of {name}"
+    names := names.push calleeName
+  return names
+
+open Lean Meta Elab Term in
 elab_rules : term
   | `(#callee_specs $function) => do
     let name ← realizeGlobalConstNoOverloadWithInfo function
-    let frame ← mkAppM ``Fn.frame #[mkConst name]
-    let callees ← readCallees (← mkAppM ``Frame.callees #[frame])
-    let mut names : Array Name := #[]
-    for callee in callees do
-      if names.isEmpty then
-        names := names.push name
-        continue
-      let_expr Frame.signature calleeFrame := callee
-        | throwErrorAt function "cannot read callee {names.size} of {name}"
-      let_expr Fn.frame calleeFunction := calleeFrame
-        | throwErrorAt function "cannot read callee {names.size} of {name}"
-      let .const calleeName _ := calleeFunction
-        | throwErrorAt function "cannot read callee {names.size} of {name}"
-      names := names.push calleeName
-    let mut patterns : Array Term := #[]
-    let mut specs : Array Term := #[]
-    for calleeName in names do
+    let specs ← (← readCalleeNames function name).mapM fun calleeName => do
       let spec := calleeName.appendAfter "_spec"
       unless (← getEnv).contains spec do
         throwErrorAt function "{spec} is not found, it is needed for the callees of {name}"
-      let number := Syntax.mkNumLit (toString patterns.size)
-      patterns := patterns.push (← `(⟨$number, _⟩))
-      specs := specs.push (mkCIdent spec)
-    let count := Syntax.mkNumLit (toString names.size)
-    patterns := patterns.push (← `(⟨number + $count, hBound⟩))
-    specs := specs.push (← `(absurd (show number + $count < $count from hBound) (by omega)))
-    elabTerm (← `(Fn.calleeSpecs $(mkCIdent name) fun callee =>
-      match callee with $[| $patterns => $specs]*)) none
+      return (mkCIdent spec : Term)
+    let table ← liftMacroM (tableTerm specs)
+    elabTerm (← `(Fn.calleeSpecs $(mkCIdent name) $table)) none
 
 
 open Lean Meta in
@@ -659,18 +667,6 @@ partial def freshWitness (names : List Name) (type : Expr) : MetaM (Expr × List
     let component ← mkFreshExprMVar type (userName := names.headD `witness)
     return (component, [component])
 
-open Lean Elab Tactic in
-def inputProofs (count : Nat) : TacticM Lean.Term := do
-  let mut patterns : Array Lean.Term := #[]
-  let mut proofs : Array Lean.Term := #[]
-  for number in [0:count] do
-    patterns := patterns.push (← `(⟨$(quote number), _⟩))
-    proofs := proofs.push (← `(rfl))
-  let count := quote count
-  patterns := patterns.push (← `(⟨number + $count, hBound⟩))
-  proofs := proofs.push (← `(absurd (show number + $count < $count from hBound) (by omega)))
-  `(fun input => match input with $[| $patterns => $proofs]*)
-
 open Lean Meta in
 def closeByFacts (goals : List MVarId) (accepts : Expr → Bool) : MetaM (List MVarId) :=
   goals.filterM fun goal => goal.withContext do
@@ -733,7 +729,7 @@ elab "step_call" : tactic => focus <| withMainContext do
   let slots ← readEntries (mkApp2 (mkConst ``Op.inps) block.frame op)
   let inps ← slots.toArray.mapM fun slot => do
     Term.exprToSyntax (← readCellContent block slot)
-  let hInps ← inputProofs slots.length
+  let hInps ← liftMacroM (tableTerm (← slots.toArray.mapM fun _ => `(rfl)))
   let names ← readWitnessNames spec
   let (witness, components) ← freshWitness names.toList (← mkAppM ``Spec.Witness #[spec])
   let hCalleesTerm ← Term.exprToSyntax hCallees
