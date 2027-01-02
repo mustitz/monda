@@ -487,6 +487,10 @@ def CWord.icarry {n : Nat} [NeZero n] (word : CWord n) (carry : CByte) : CWord n
   have hMax := word.toInt_le_maxInt
   CWord.ispill n (word.toInt + carry.toInt) (by omega) (by omega)
 
+def CWord.umul {n : Nat} (w₁ w₂ : CWord n) : CWord n × CWord n :=
+  let product := w₁.toNat * w₂.toNat
+  (CWord.wrap n product, CWord.wrap n (product / 256 ^ n))
+
 def CWord.ucmp {n : Nat} (w₁ w₂ : CWord n) : CByte :=
   CByte.ofSign ((w₁.toNat : Int) - w₂.toNat)
 
@@ -630,6 +634,24 @@ theorem CWord.icarry_overflow_range
 := by
   simp only [CWord.icarry]
   exact CWord.ispill_overflow_range _ _ _ _
+
+theorem CWord.toNat_umul
+  {n : Nat} (w₁ w₂ : CWord n)
+:
+  w₁.toNat * w₂.toNat =
+    (CWord.umul w₁ w₂).1.toNat
+    + 256 ^ n * (CWord.umul w₁ w₂).2.toNat
+:= by
+  simp only [CWord.umul, CWord.toNat_wrap]
+  have hBound₁ := w₁.toNat_lt
+  have hBound₂ := w₂.toNat_lt
+  have hProductBound : w₁.toNat * w₂.toNat < 256 ^ n * 256 ^ n :=
+    Nat.mul_lt_mul_of_lt_of_le hBound₁ (Nat.le_of_lt hBound₂) (Nat.pow_pos (by decide))
+  have hDivLt : w₁.toNat * w₂.toNat / 256 ^ n < 256 ^ n := by
+    rw [Nat.div_lt_iff_lt_mul (Nat.pow_pos (by decide))]
+    omega
+  rw [Nat.mod_eq_of_lt hDivLt]
+  exact (Nat.mod_add_div _ _).symm
 
 theorem CWord.toInt_ucmp
   {n : Nat} (w₁ w₂ : CWord n)
