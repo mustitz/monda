@@ -216,6 +216,12 @@ def Signature.mul (facet : Facet) : Signature where
   inps   := fun w => [⟨w, facet⟩, ⟨w, facet⟩]
   outs   := fun w => [⟨w, facet⟩, ⟨w, facet⟩]
 
+def Signature.set : Signature where
+  Params := Ty × Int
+  guard  := fun params => params.1.Accepts params.2
+  inps   := fun _ => []
+  outs   := fun params => [params.1]
+
 def Signature.fixed (args rets : List Ty) : Signature where
   Params := Unit
   guard  := fun _ => True
@@ -774,7 +780,7 @@ theorem VM.run_pure {α : Type} (value : α) (st : State) (oracle : Oracle) :
 /-- Instructions of the machine. -/
 
 inductive Instruction
-  | load | store | alloc | copy | uadd | iadd | usub | isub | ucarry | icarry | umul | imul | call
+  | load | store | alloc | copy | uadd | iadd | usub | isub | ucarry | icarry | umul | imul | set | call
 
 
 structure Frame where
@@ -819,6 +825,7 @@ def Instruction.signature (frame : Frame) : Instruction → Signature
   | .icarry => Signature.carry .signed
   | .umul => Signature.mul .unsigned
   | .imul => Signature.mul .signed
+  | .set => Signature.set
 
 
 abbrev Signature.Plan (signature : Signature) : Type :=
@@ -892,6 +899,12 @@ def Instruction.plan (_e : Endian) {frame : Frame} (linkage : Linkage frame)
     let hFirst  := (hInpTypes ⟨0, by simp⟩).same_ty
     let hSecond := (hInpTypes ⟨1, by simp⟩).same_ty
     pure ⟨Register.imul w inps[0] inps[1] hFirst hSecond, SameTypes.pair ⟨rfl⟩ ⟨rfl⟩⟩
+  | .set, ⟨ty, number⟩, _, _, _ =>
+    have hOutTypes : SameTypes [ty] #v[Register.set ty number] := fun i =>
+      match i with
+      | ⟨0, _⟩ => ⟨rfl⟩
+      | ⟨_ + 1, hBound⟩ => by simp at hBound
+    pure ⟨#v[Register.set ty number], hOutTypes⟩
   | .call, ⟨callee, params⟩, hGuard, inps, hInpTypes => linkage callee params hGuard inps hInpTypes
   | _,    _, _,      _,    _         => throw .ub
 
