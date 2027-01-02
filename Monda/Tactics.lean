@@ -231,6 +231,8 @@ elab_rules : term
 
 open Lean in
 def tableTerm (entries : Array Term) : MacroM Term := do
+  if entries.isEmpty then
+    return ← `(fun index => index.elim0)
   let mut patterns : Array Term := #[]
   for number in [0:entries.size] do
     patterns := patterns.push (← `(⟨$(quote number), _⟩))
@@ -287,6 +289,34 @@ elab_rules : term
       return (mkCIdent spec : Term)
     let table ← liftMacroM (tableTerm specs)
     elabTerm (← `(Fn.calleeSpecs $(mkCIdent name) $table)) none
+
+
+syntax "#build_program " "[" ident,* "]" : term
+
+open Lean Meta Elab Term in
+elab_rules : term
+  | `(#build_program [$functions,*]) => do
+    let functions := functions.getElems
+    let names ← functions.mapM fun function => realizeGlobalConstNoOverloadWithInfo function
+    let mut targets : Array Term := #[]
+    let mut equalities : Array Term := #[]
+    for function in functions, name in names do
+      let callees ← readCalleeNames function name
+      let numbers ← callees.mapM fun calleeName => do
+        let some number := names.idxOf? calleeName
+          | throwErrorAt function "{name} calls {calleeName}, which is not in the program"
+        `(⟨$(quote number), by decide⟩)
+      targets := targets.push (← liftMacroM (tableTerm numbers))
+      equalities := equalities.push
+        (← liftMacroM (tableTerm (← callees.mapM fun _ => `(rfl))))
+    let resolve ← liftMacroM (tableTerm targets)
+    let sameSignature ← liftMacroM (tableTerm equalities)
+    let entries : Array Term := names.map fun name => mkCIdent name
+    elabTerm (← `(({
+      functions := [$entries,*]
+      resolve := $resolve
+      same_signature := $sameSignature
+    } : Program))) none
 
 
 open Lean Meta in
