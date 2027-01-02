@@ -171,6 +171,18 @@ abbrev Ty.i32 : Ty := .signed .b4
 abbrev Ty.i64 : Ty := .signed .b8
 
 
+def Ty.Accepts : Ty → Int → Prop
+  | ⟨w, .unsigned⟩, number => 0 ≤ number ∧ number < (256 ^ w.size : Nat)
+  | ⟨w, .signed⟩, number => CWord.minInt w.size ≤ number ∧ number ≤ CWord.maxInt w.size
+  | ⟨_, .raw⟩, _ => False
+
+instance (ty : Ty) (number : Int) : Decidable (ty.Accepts number) :=
+  match ty with
+  | ⟨w, .unsigned⟩ => inferInstanceAs (Decidable (0 ≤ number ∧ number < (256 ^ w.size : Nat)))
+  | ⟨w, .signed⟩ => inferInstanceAs (Decidable (CWord.minInt w.size ≤ number ∧ number ≤ CWord.maxInt w.size))
+  | ⟨_, .raw⟩ => inferInstanceAs (Decidable False)
+
+
 structure Signature where
   Params : Type
   guard  : Params → Prop
