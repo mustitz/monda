@@ -325,7 +325,7 @@ elab "derive_ranges" : tactic => withMainContext do
 open Lean Meta in
 def readWitnessNames (spec : Expr) : MetaM (Array Name) := do
   let_expr Spec.mk _ _ pre _ := (← whnf spec)
-    | throwError "step_enter: cannot read {spec}"
+    | throwError "cannot read {spec}"
   lambdaBoundedTelescope pre 2 fun binders body => do
     match ← matchMatcherApp? body with
     | some matcher =>
@@ -494,19 +494,23 @@ def readNextBlock (tactic : String) : TacticM NextBlock := do
     | throwError "{tactic}: no inventory in the goal"
   return { tactic, frame, stmt := ← whnf stmt, inventory := describes.getArg! 1, rest }
 
+open Lean Meta in
+def readCellContent (block : NextBlock) (slot : Expr) : MetaM Expr := do
+  let_expr Option.some _ content := (← whnf (← mkAppM ``Vector.get #[block.inventory, slot]))
+    | throwError "{block.tactic}: {← readCellText block.frame slot} is unknown"
+  return content
+
 open Lean Meta Elab Tactic in
 def readCondition (block : NextBlock) : TacticM Lean.Term := do
   let_expr Stmt.ite _ _ slot _ _ _ _ := (← whnf block.stmt)
     | throwError "{block.tactic}: the next statement is not #if"
-  let cell ← readCellText block.frame slot
-  let_expr Option.some _ condition := (← whnf (← mkAppM ``Vector.get #[block.inventory, slot]))
-    | throwError "{block.tactic}: {cell} is unknown"
+  let condition ← readCellContent block slot
   let condition ← Term.exprToSyntax condition
   let findNumber (toIntEq : Name) : TacticM Expr := do
     elabTerm (← `($(mkCIdent toIntEq) (reg := $condition) (by assumption))) none
   let hNumber ← findNumber ``Register.HoldsInt.toInt_eq
     <|> findNumber ``Register.HoldsNat.toInt_eq
-    <|> throwError "{block.tactic}: no known number in {cell}"
+    <|> throwError "{block.tactic}: no known number in {← readCellText block.frame slot}"
   Term.exprToSyntax hNumber
 
 
@@ -638,5 +642,90 @@ elab "step_loop" " with " fact:term : tactic => focus <| withMainContext do
     refine And.intro rfl ?_
     repeat refine And.intro (by assumption) ?_)))
     <|> throwError "step_loop: the invariant mentions a cell that is unknown before the loop"
+
+open Lean Meta in
+partial def freshWitness (names : List Name) (type : Expr) : MetaM (Expr × List Expr) := do
+  let type ← whnf type
+  if type.isConstOf ``PUnit then
+    return (mkConst ``Unit.unit, [])
+  match names with
+  | name :: others@(_ :: _) =>
+    let_expr Prod first second := type
+      | throwError "step_call: cannot read the witness type {type}"
+    let component ← mkFreshExprMVar first (userName := name)
+    let (rest, components) ← freshWitness others second
+    return (← mkAppM ``Prod.mk #[component, rest], component :: components)
+  | _ =>
+    let component ← mkFreshExprMVar type (userName := names.headD `witness)
+    return (component, [component])
+
+open Lean Elab Tactic in
+def inputProofs (count : Nat) : TacticM Lean.Term := do
+  let mut patterns : Array Lean.Term := #[]
+  let mut proofs : Array Lean.Term := #[]
+  for number in [0:count] do
+    patterns := patterns.push (← `(⟨$(quote number), _⟩))
+    proofs := proofs.push (← `(rfl))
+  let count := quote count
+  patterns := patterns.push (← `(⟨number + $count, hBound⟩))
+  proofs := proofs.push (← `(absurd (show number + $count < $count from hBound) (by omega)))
+  `(fun input => match input with $[| $patterns => $proofs]*)
+
+open Lean Meta in
+def closeByFacts (goals : List MVarId) (accepts : Expr → Bool) : MetaM (List MVarId) :=
+  goals.filterM fun goal => goal.withContext do
+    unless accepts (← whnfR (← goal.getType)) do
+      return true
+    return !(← goal.assumptionCore)
+
+open Lean Meta Elab Tactic in
+def readCalleeSpecs : TacticM (Expr × Expr) := do
+  for fact in ← getLCtx do
+    let_expr Linkage.Satisfies _ _ specs := (← instantiateMVars fact.type)
+      | continue
+    return (fact.toExpr, specs)
+  throwError "step_call: nothing is known about the callees"
+
+open Lean Meta Elab Tactic in
+elab "step_call" : tactic => focus <| withMainContext do
+  let block ← readNextBlock "step_call"
+  let_expr Stmt.op _ _ op := block.stmt
+    | throwError "step_call: the next statement is not #call"
+  let_expr Sigma.mk _ _ callee _ := (← whnf (mkApp2 (mkConst ``Op.params) block.frame op))
+    | throwError "step_call: the next statement is not #call"
+  let (hCallees, specs) ← readCalleeSpecs
+  let spec := mkApp specs callee
+  let spec ← whnfCore ((← unfoldDefinition? spec).getD spec)
+  let slots ← readEntries (mkApp2 (mkConst ``Op.inps) block.frame op)
+  let inps ← slots.toArray.mapM fun slot => do
+    Term.exprToSyntax (← readCellContent block slot)
+  let hInps ← inputProofs slots.length
+  let names ← readWitnessNames spec
+  let (witness, components) ← freshWitness names.toList (← mkAppM ``Spec.Witness #[spec])
+  let hCalleesTerm ← Term.exprToSyntax hCallees
+  let calleeTerm ← Term.exprToSyntax callee
+  let specTerm ← Term.exprToSyntax spec
+  let witnessTerm ← Term.exprToSyntax witness
+  evalTactic (← `(tactic|
+    refine Body.triple_call_inventory _ $specTerm ($hCalleesTerm $calleeTerm) $witnessTerm
+      #v[$inps,*] $hInps ?_ ?_))
+  let [preGoal, restGoal] ← getUnsolvedGoals
+    | throwError "step_call: expected two goals, pre and the rest of the body"
+  setGoals [preGoal]
+  evalTactic (← `(tactic| (
+    intro st
+    and_intros
+    all_goals try clear st
+    all_goals try exact (rfl : (_ : Vector Register _) = _))))
+  let goals ← closeByFacts (← getUnsolvedGoals) fun type =>
+    type.isAppOf ``Register.HoldsNat || type.isAppOf ``Register.HoldsInt
+  for component in components do
+    if (← instantiateMVars component).hasExprMVar then
+      let name := (← component.mvarId!.getDecl).userName
+      throwError "step_call: cannot find {name} of {spec} among the facts"
+  let goals ← closeByFacts goals fun _ => true
+  setGoals [restGoal]
+  evalTactic (← `(tactic| intro outs st post))
+  setGoals (goals ++ (← getUnsolvedGoals))
 
 end Monda
