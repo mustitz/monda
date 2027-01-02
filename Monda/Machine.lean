@@ -1941,6 +1941,16 @@ def Register.ProductNat (w : Width) (product : Nat) (results : Vector Register 2
     ∧ high' < 256 ^ w.size
 
 
+def Register.ProductInt (w : Width) (product : Int) (results : Vector Register 2) : Prop :=
+  ∃ (word high : Register) (word' high' : Int),
+    results = #v[word, high]
+    ∧ word.HoldsInt (.signed w) word'
+    ∧ high.HoldsInt (.signed w) high'
+    ∧ product = word' + (256 ^ w.size : Nat) * high'
+    ∧ (CWord.minInt w.size ≤ word' ∧ word' ≤ CWord.maxInt w.size)
+    ∧ (CWord.minInt w.size ≤ high' ∧ high' ≤ CWord.maxInt w.size)
+
+
 theorem Register.uadd_holds
   {w : Width} {r₁ r₂ : Register} {a b : Nat}
   (hHolds₁ : r₁.HoldsNat (.unsigned w) a)
@@ -2095,6 +2105,30 @@ theorem Register.umul_holds
   exact ⟨_, _, _, _, rfl, ⟨rfl, hClean, rfl⟩,
     ⟨rfl, by simp only [TWord.umul, hClean]; simp [Taint.isClean], rfl⟩,
     CWord.toNat_umul _ _, CWord.toNat_lt _, CWord.toNat_lt _⟩
+
+
+theorem Register.imul_holds
+  {w : Width} {r₁ r₂ : Register} {a b : Int}
+  (hHolds₁ : r₁.HoldsInt (.signed w) a)
+  (hHolds₂ : r₂.HoldsInt (.signed w) b)
+:
+  Register.ProductInt w (a * b)
+    (Register.imul w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty)
+:= by
+  obtain ⟨ty₁, word₁⟩ := r₁
+  obtain ⟨ty₂, word₂⟩ := r₂
+  obtain ⟨hTy₁, hClean₁, hValue₁⟩ := hHolds₁
+  obtain ⟨hTy₂, hClean₂, hValue₂⟩ := hHolds₂
+  cases hTy₁
+  cases hTy₂
+  subst hValue₁
+  subst hValue₂
+  have hClean := (Taint.ripple_isClean _ _).mpr ⟨hClean₁, hClean₂⟩
+  exact ⟨_, _, _, _, rfl, ⟨rfl, hClean, rfl⟩,
+    ⟨rfl, by simp only [TWord.imul, hClean]; simp [Taint.isClean], rfl⟩,
+    CWord.toInt_imul _ _,
+    ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩,
+    ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩⟩
 
 
 theorem Body.triple_pure_inventory
