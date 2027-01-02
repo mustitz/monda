@@ -229,6 +229,58 @@ elab_rules : term
     } : Spec (Frame.signature (Fn.frame $function))))) none
 
 
+def Fn.calleeSpecs (f : Fn)
+  (specs : (callee : Fin f.frame.callees.length) → Spec f.frame.callees[callee])
+: (callee : Fin f.frame.callees.length) → Spec f.frame.callees[callee] :=
+  specs
+
+syntax "#callee_specs " ident : term
+
+open Lean PrettyPrinter in
+@[app_unexpander Fn.calleeSpecs]
+def unexpandCalleeSpecs : Unexpander
+  | `($(_) $function:ident $_) => `(#callee_specs $function)
+  | _ => throw ()
+
+open Lean Meta in
+partial def readCallees (callees : Expr) : MetaM (List Expr) := do
+  let_expr List.cons _ callee rest := (← whnf callees) | return []
+  return callee :: (← readCallees rest)
+
+open Lean Meta Elab Term in
+elab_rules : term
+  | `(#callee_specs $function) => do
+    let name ← realizeGlobalConstNoOverloadWithInfo function
+    let frame ← mkAppM ``Fn.frame #[mkConst name]
+    let callees ← readCallees (← mkAppM ``Frame.callees #[frame])
+    let mut names : Array Name := #[]
+    for callee in callees do
+      if names.isEmpty then
+        names := names.push name
+        continue
+      let_expr Frame.signature calleeFrame := callee
+        | throwErrorAt function "cannot read callee {names.size} of {name}"
+      let_expr Fn.frame calleeFunction := calleeFrame
+        | throwErrorAt function "cannot read callee {names.size} of {name}"
+      let .const calleeName _ := calleeFunction
+        | throwErrorAt function "cannot read callee {names.size} of {name}"
+      names := names.push calleeName
+    let mut patterns : Array Term := #[]
+    let mut specs : Array Term := #[]
+    for calleeName in names do
+      let spec := calleeName.appendAfter "_spec"
+      unless (← getEnv).contains spec do
+        throwErrorAt function "{spec} is not found, it is needed for the callees of {name}"
+      let number := Syntax.mkNumLit (toString patterns.size)
+      patterns := patterns.push (← `(⟨$number, _⟩))
+      specs := specs.push (mkCIdent spec)
+    let count := Syntax.mkNumLit (toString names.size)
+    patterns := patterns.push (← `(⟨number + $count, hBound⟩))
+    specs := specs.push (← `(absurd (show number + $count < $count from hBound) (by omega)))
+    elabTerm (← `(Fn.calleeSpecs $(mkCIdent name) fun callee =>
+      match callee with $[| $patterns => $specs]*)) none
+
+
 open Lean Meta in
 partial def readEntries (list : Expr) : MetaM (List Expr) := do
   let_expr List.cons _ entry rest := (← whnf list) | return []
