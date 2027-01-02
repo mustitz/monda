@@ -1931,6 +1931,16 @@ def Register.SpillsInt (w : Width) (total : Int) (results : Vector Register 2) :
     ∧ overflow' ≤ 1
 
 
+def Register.ProductNat (w : Width) (product : Nat) (results : Vector Register 2) : Prop :=
+  ∃ (word high : Register) (word' high' : Nat),
+    results = #v[word, high]
+    ∧ word.HoldsNat (.unsigned w) word'
+    ∧ high.HoldsNat (.unsigned w) high'
+    ∧ product = word' + 256 ^ w.size * high'
+    ∧ word' < 256 ^ w.size
+    ∧ high' < 256 ^ w.size
+
+
 theorem Register.uadd_holds
   {w : Width} {r₁ r₂ : Register} {a b : Nat}
   (hHolds₁ : r₁.HoldsNat (.unsigned w) a)
@@ -2063,6 +2073,28 @@ theorem Register.icarry_holds
   have hOverflow := CWord.icarry_overflow_range word.values carry.values[0]
   exact ⟨_, _, _, _, rfl, ⟨rfl, hClean.1, rfl⟩, ⟨rfl, hClean.2, rfl⟩, CWord.toInt_icarry _ _,
     ⟨CWord.minInt_le_toInt _, CWord.toInt_le_maxInt _⟩, hOverflow.1, hOverflow.2⟩
+
+
+theorem Register.umul_holds
+  {w : Width} {r₁ r₂ : Register} {a b : Nat}
+  (hHolds₁ : r₁.HoldsNat (.unsigned w) a)
+  (hHolds₂ : r₂.HoldsNat (.unsigned w) b)
+:
+  Register.ProductNat w (a * b)
+    (Register.umul w r₁ r₂ hHolds₁.same_ty hHolds₂.same_ty)
+:= by
+  obtain ⟨ty₁, word₁⟩ := r₁
+  obtain ⟨ty₂, word₂⟩ := r₂
+  obtain ⟨hTy₁, hClean₁, hValue₁⟩ := hHolds₁
+  obtain ⟨hTy₂, hClean₂, hValue₂⟩ := hHolds₂
+  cases hTy₁
+  cases hTy₂
+  subst hValue₁
+  subst hValue₂
+  have hClean := (Taint.ripple_isClean _ _).mpr ⟨hClean₁, hClean₂⟩
+  exact ⟨_, _, _, _, rfl, ⟨rfl, hClean, rfl⟩,
+    ⟨rfl, by simp only [TWord.umul, hClean]; simp [Taint.isClean], rfl⟩,
+    CWord.toNat_umul _ _, CWord.toNat_lt _, CWord.toNat_lt _⟩
 
 
 theorem Body.triple_pure_inventory
